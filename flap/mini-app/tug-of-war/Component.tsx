@@ -435,10 +435,11 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
   const t = sdk.i18n.t;
   const { wallet } = sdk;
   const [base, setBase] = useState<Config | null>(null);
-  const [form, setForm] = useState({ name: "", symbol: "", captainBlue: "", captainRed: "", minutes: "60", minRaise: "1", walletCap: "1", captainMin: "0.1" });
+  const [form, setForm] = useState({ name: "", symbol: "", captainBlue: "", captainRed: "", minutes: "60", minRaise: "2.15", walletCap: "1", captainMin: "0.1" });
   const [stage, setStage] = useState<"idle" | "salt" | "check" | "send" | "wait">("idle");
   const [tries, setTries] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [floor, setFloor] = useState<bigint | null>(null);
   const stop = useRef(false);
 
   useEffect(() => {
@@ -447,6 +448,15 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
       // Keep this form's starting values where the factory default is zero.
       const pick = (wei: bigint, fallback: string) => (wei > 0n ? formatEther(wei) : fallback);
       setForm(f => ({ ...f, minutes: c.duration >= 60n ? String(c.duration / 60n) : f.minutes, minRaise: pick(c.minRaise, f.minRaise), walletCap: pick(c.walletCap, f.walletCap), captainMin: pick(c.captainMinDeposit, f.captainMin) }));
+    }).catch(() => setError(t("loadFailed")));
+    // The factory rejects a minimum raise below limits().minRaiseFloor. Start the form at that floor, rounded up to 0.01.
+    sdk.readContract<{ minRaiseFloor: bigint }>({ address: "0xbFc1ccCB2D6a611219D387eC9A67a9DCF10C5431", abi: FACTORY_ABI, functionName: "limits" }).then(l => {
+      const step = 10n ** 16n;
+      setFloor(l.minRaiseFloor);
+      setForm(f => {
+        const current = parseBnb(f.minRaise);
+        return current !== null && current >= l.minRaiseFloor ? f : { ...f, minRaise: formatEther(((l.minRaiseFloor + step - 1n) / step) * step) };
+      });
     }).catch(() => setError(t("loadFailed")));
     return () => { stop.current = true; };
   }, [sdk, t]);
@@ -460,7 +470,7 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
   const minutes = /^[1-9][0-9]{0,5}$/.test(form.minutes) ? BigInt(form.minutes) : null;
   const ready = !!base && form.name.trim().length > 0 && form.name.length <= 32 && /^[A-Za-z0-9]{1,10}$/.test(form.symbol)
     && isAddress(form.captainBlue) && isAddress(form.captainRed) && !same(form.captainBlue, form.captainRed)
-    && minRaise !== null && minRaise > 0n && walletCap !== null && walletCap > 0n && captainMin !== null && captainMin > 0n && minutes !== null;
+    && minRaise !== null && minRaise > 0n && (floor === null || minRaise >= floor) && walletCap !== null && walletCap > 0n && captainMin !== null && captainMin > 0n && minutes !== null;
 
   const create = async () => {
     if (!base || !ready || stage !== "idle") return;
@@ -524,7 +534,7 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
         <Field label={t("captainBlue")} value={form.captainBlue} onChange={set("captainBlue")} placeholder="0x…" />
         <Field label={t("captainRed")} value={form.captainRed} onChange={set("captainRed")} placeholder="0x…" />
         <Field label={t("clockMinutes")} value={form.minutes} onChange={set("minutes")} />
-        <Field label={t("minRaise")} value={form.minRaise} onChange={set("minRaise")} hint={t("minRaiseHint")} />
+        <Field label={t("minRaise")} value={form.minRaise} onChange={set("minRaise")} hint={t("minRaiseHint", undefined, { v: floor === null ? "—" : bnb(floor) })} />
         <Field label={t("walletCap")} value={form.walletCap} onChange={set("walletCap")} />
         <Field label={t("captainMinField")} value={form.captainMin} onChange={set("captainMin")} />
       </div>

@@ -1,0 +1,20 @@
+{
+  "artifactId": "vaultui_tug-of-war-vault_01M8DJ95F7SP2SABZ3W1AAP4QW",
+  "name": "Tug of War Vault",
+  "match": {
+    "bindings": [
+      {
+        "chainId": 97,
+        "factoryAddress": "0xe01A0596892b0b173dc92f3823D48132D1E8B665",
+        "tokenAddresses": [
+          "0xba80c68B1DF53119582F189a5f2fEFA713fD7777"
+        ]
+      }
+    ]
+  },
+  "i18n": [
+    "en",
+    "zh",
+    "ko"
+  ]
+}

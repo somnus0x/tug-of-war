@@ -66,7 +66,7 @@
     "captainRed": "Red captain address",
     "clockMinutes": "Clock (minutes)",
     "minRaise": "Minimum raise (tBNB)",
-    "minRaiseHint": "Below this, everyone gets their BNB back.",
+    "minRaiseHint": "At least {v}. Below this, everyone gets their BNB back.",
     "walletCap": "Max per wallet (tBNB)",
     "captainMinField": "Captain deposit (tBNB)",
     "createFee": "Creating a game costs the Portal's salt fee, currently 0.005 tBNB."
@@ -138,7 +138,7 @@
     "captainRed": "红队队长地址",
     "clockMinutes": "计时（分钟）",
     "minRaise": "最低筹集额 (tBNB)",
-    "minRaiseHint": "未达到时，所有人都会拿回 BNB。",
+    "minRaiseHint": "至少 {v}。未达到时，所有人都会拿回 BNB。",
     "walletCap": "每个钱包上限 (tBNB)",
     "captainMinField": "队长存入额 (tBNB)",
     "createFee": "创建游戏需支付 Portal 的 salt 费用，目前为 0.005 tBNB。"
@@ -210,7 +210,7 @@
     "captainRed": "레드 주장 주소",
     "clockMinutes": "시계 (분)",
     "minRaise": "최소 모금액 (tBNB)",
-    "minRaiseHint": "미달하면 모두 BNB를 돌려받습니다.",
+    "minRaiseHint": "최소 {v}. 미달하면 모두 BNB를 돌려받습니다.",
     "walletCap": "지갑당 최대 (tBNB)",
     "captainMinField": "주장 입금액 (tBNB)",
     "createFee": "게임을 만들려면 Portal의 salt 수수료가 필요합니다. 현재 0.005 tBNB입니다."

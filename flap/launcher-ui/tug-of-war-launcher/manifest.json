@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 2,
+  "kind": "launcher-ui",
+  "artifactId": "tug-of-war-launcher",
+  "name": "Tug of War",
+  "chainId": 97,
+  "factoryAddress": "0xbfc1cccb2d6a611219d387ec9a67a9dcf10c5431",
+  "configContract": "launcher-config-preview/v1",
+  "surfaces": ["launcher-config", "launcher-ui"],
+  "entry": "Component.tsx",
+  "reads": {
+    "phase": { "functionName": "phase", "returns": "uint256" },
+    "raised": { "functionName": "raised", "returns": "uint256" },
+    "minRaise": { "functionName": "minRaise", "returns": "uint256" },
+    "deadline": { "functionName": "deadline", "returns": "uint256" },
+    "ropeBps": { "functionName": "ropeBps", "returns": "uint256" },
+    "finalBlueShareBps": { "functionName": "finalBlueShareBps", "returns": "uint256" },
+    "launched": { "functionName": "launched", "returns": "bool" },
+    "token": { "functionName": "token", "returns": "address" },
+    "vault": { "functionName": "vault", "returns": "address" },
+    "captainBlue": { "functionName": "captainBlue", "returns": "address" },
+    "captainRed": { "functionName": "captainRed", "returns": "address" },
+    "autoLaunchQuote": { "functionName": "autoLaunchQuote", "returns": "uint256" },
+    "contribution": { "functionName": "contribution", "returns": "uint256", "account": true },
+    "teamOf": { "functionName": "teamOf", "returns": "uint256", "account": true },
+    "pullOf": { "functionName": "pullOf", "returns": "uint256", "account": true }
+  },
+  "transactions": {
+    "create": true,
+    "actions": {
+      "depositCaptain": "payable",
+      "cancel": "nonpayable",
+      "launch": "nonpayable",
+      "scheduleAutoLaunch": "payable",
+      "refund": "nonpayable",
+      "claim": "nonpayable",
+      "claimCaptain": "nonpayable"
+    }
+  }
+}
