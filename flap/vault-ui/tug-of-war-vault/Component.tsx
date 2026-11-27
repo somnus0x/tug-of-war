@@ -19,6 +19,12 @@ const C = { ground: "#120c22", panel: "#1f1739", line: "#3a2f63", cream: "#f5f0d
 const font = '"Courier New", ui-monospace, SFMono-Regular, Menlo, monospace';
 const box: CSSProperties = { background: C.panel, border: `4px solid ${C.line}`, boxShadow: `6px 6px 0 ${C.shadow}`, padding: 16 };
 
+// Exact decimal string for an 18-decimal amount, so "Max" never produces scientific notation on dust balances.
+const exact = (value: bigint) => {
+  const whole = value / 10n ** 18n;
+  const fraction = (value % 10n ** 18n).toString().padStart(18, "0").replace(/0+$/, "");
+  return fraction ? `${whole}.${fraction}` : `${whole}`;
+};
 const amt = (value: bigint | null | undefined, digits = 4) => (value === null || value === undefined ? "—" : formatTokenAmount(value, 18, digits));
 const bpsFrom = (text: string, pattern: RegExp) => {
   const match = pattern.exec(text);
@@ -168,7 +174,9 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
         {riskLevel === null ? <Alert tone="danger">{t("notices.riskMissing")}</Alert>
           : riskLevel === 0 || riskLevel >= 4 ? <Alert tone="warning">{t("notices.review")}</Alert> : null}
         <p style={{ margin: 0, color: C.soft, fontSize: 14, lineHeight: 1.6 }}>
-          {t("intro", undefined, { symbol, blue: rope.blueBps !== null ? (rope.blueBps / 100).toFixed(1) : "—", red: rope.blueBps !== null ? ((10000 - rope.blueBps) / 100).toFixed(1) : "—" })}
+          {rope.blueBps !== null
+            ? t("intro", undefined, { symbol, blue: (rope.blueBps / 100).toFixed(1), red: ((10000 - rope.blueBps) / 100).toFixed(1) })
+            : t("introNoRope", undefined, { symbol })}
         </p>
       </section>
 
@@ -179,10 +187,14 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
             <span style={{ color: C.blue }}>{t("team.blue")} {amt(vault?.teamStaked.blue, 0)}</span>
             <span style={{ color: C.red }}>{amt(vault?.teamStaked.red, 0)} {t("team.red")}</span>
           </div>
-          <div role="meter" aria-label={t("sections.pools")} aria-valuenow={stakeBlueBps / 100} aria-valuemin={0} aria-valuemax={100}
-            style={{ height: 20, border: `3px solid ${C.cream}`, background: C.red, display: "flex" }}>
-            <div style={{ width: `${stakeBlueBps / 100}%`, background: C.blue }} />
-          </div>
+          {totalStaked > 0n ? (
+            <div role="meter" aria-label={t("sections.pools")} aria-valuenow={stakeBlueBps / 100} aria-valuemin={0} aria-valuemax={100}
+              style={{ height: 20, border: `3px solid ${C.cream}`, background: C.red, display: "flex" }}>
+              <div style={{ width: `${stakeBlueBps / 100}%`, background: C.blue }} />
+            </div>
+          ) : (
+            <div style={{ height: 20, border: `3px solid ${C.line}`, background: C.ground, display: "grid", placeItems: "center", fontSize: 12, color: C.soft }}>{t("pools.empty")}</div>
+          )}
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 180px), 1fr))", gap: 14 }}>
           <Stat label={t("labels.perBnbBlue", undefined, { symbol })} value={`${amt(vault?.rewardPer1000NewTokensPerBnb.blue, 5)} BNB`} color={C.blue} />
@@ -235,7 +247,7 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
               <div style={{ display: "flex", gap: 8 }}>
                 <input value={amount} inputMode="decimal" placeholder="0" onChange={e => setAmount(e.target.value)}
                   style={{ flex: 1, minWidth: 0, background: C.ground, color: C.cream, border: `3px solid ${C.line}`, padding: "10px 12px", fontFamily: font, fontSize: 16, minHeight: 44 }} />
-                <Btn tone="ghost" onClick={() => setAmount(formatTokenAmount(limit, 18, 18).replace(/,/g, ""))}>{t("actions.max")}</Btn>
+                <Btn tone="ghost" onClick={() => setAmount(exact(limit))}>{t("actions.max")}</Btn>
               </div>
               <span style={{ fontSize: 12, color: C.soft }}>{mode === "stake" ? t("hints.available", undefined, { v: amt(staker.tokenBalance), symbol }) : t("hints.stakedNow", undefined, { v: amt(staker.staked), symbol })}</span>
             </label>
@@ -270,6 +282,18 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
           </Btn>
         </section>
       ) : null}
+
+      <details style={{ ...box, fontSize: 13 }}>
+        <summary style={{ cursor: "pointer", fontWeight: 700 }}>{t("rules.title")}</summary>
+        <ul style={{ margin: "12px 0 0", paddingLeft: 18, display: "grid", gap: 6, color: C.soft, lineHeight: 1.5 }}>
+          <li>{t("rules.tax")}</li>
+          <li>{t("rules.end")}</li>
+          <li>{t("rules.split", undefined, { captains: rope.captainBps !== null ? (rope.captainBps / 100).toFixed(0) : "20" })}</li>
+          <li>{t("rules.empty")}</li>
+          <li>{t("rules.unstake")}</li>
+          <li>{t("rules.upgrade")}</li>
+        </ul>
+      </details>
 
       <details style={{ ...box, fontSize: 13 }}>
         <summary style={{ cursor: "pointer", color: C.soft }}>{t("sections.contracts")}</summary>

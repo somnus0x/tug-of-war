@@ -70,7 +70,16 @@
     "errors.simulationFailed": "The vault would reject this transaction.",
     "errors.reverted": "The transaction reverted.",
     "errors.transaction": "The transaction didn't go through.",
-    "states.closed": "Staking isn't open for this token yet."
+    "states.closed": "Staking isn't open for this token yet.",
+    "introNoRope": "Stake {symbol} on Blue or Red. Trading tax is paid to stakers in BNB, split between the crews by the final rope.",
+    "pools.empty": "No one has staked yet",
+    "rules.title": "How it works",
+    "rules.tax": "For 30 days after launch, trades pay a 3% buy tax and a 5% sell tax. 80% of it comes to this vault as BNB and 20% is a deflation fee.",
+    "rules.end": "The tax stops after 30 days, so new rewards stop too. Rewards already earned stay claimable.",
+    "rules.split": "Captains take {captains}% of the vault's BNB first. Stakers share the rest, split between the crews by the final rope.",
+    "rules.empty": "If one crew has no stakers, its share goes to the other crew. If neither has stakers, rewards wait as \"Waiting for stakers\" until someone stakes.",
+    "rules.unstake": "You pick a crew once. You can unstake any time, and rewards already earned stay claimable.",
+    "rules.upgrade": "This vault is an upgradeable proxy, including while it holds staked tokens and BNB. On testnet the deployer can upgrade it."
   },
   "zh": {
     "title": "拔河金库",
@@ -143,7 +152,16 @@
     "errors.simulationFailed": "金库会拒绝这笔交易。",
     "errors.reverted": "交易被回滚。",
     "errors.transaction": "交易未成功。",
-    "states.closed": "此代币尚未开放质押。"
+    "states.closed": "此代币尚未开放质押。",
+    "introNoRope": "在蓝队或红队质押 {symbol}。交易税以 BNB 支付给质押者，按最终绳位在两队间分配。",
+    "pools.empty": "还没有人质押",
+    "rules.title": "规则说明",
+    "rules.tax": "发射后 30 天内，买入收 3% 税，卖出收 5% 税。其中 80% 以 BNB 进入本金库，20% 为通缩费。",
+    "rules.end": "30 天后停止收税，新的奖励也随之停止。已获得的奖励仍可领取。",
+    "rules.split": "队长先获得金库 BNB 的 {captains}%，其余由质押者按最终绳位在两队间分配。",
+    "rules.empty": "如果某一队没有质押者，它的份额会转给另一队。如果两队都没有质押者，奖励会显示为「等待质押者」，直到有人质押。",
+    "rules.unstake": "队伍只能选择一次。你可以随时取消质押，已获得的奖励仍可领取。",
+    "rules.upgrade": "本金库是可升级代理，持有质押代币和 BNB 时也可升级。在测试网上由部署者升级。"
   },
   "ko": {
     "title": "줄다리기 금고",
@@ -216,6 +234,15 @@
     "errors.simulationFailed": "금고가 이 트랜잭션을 거부합니다.",
     "errors.reverted": "트랜잭션이 되돌려졌습니다.",
     "errors.transaction": "트랜잭션이 처리되지 않았습니다.",
-    "states.closed": "이 토큰은 아직 스테이킹이 열리지 않았습니다."
+    "states.closed": "이 토큰은 아직 스테이킹이 열리지 않았습니다.",
+    "introNoRope": "{symbol}를 블루 또는 레드에 스테이킹하세요. 거래세는 BNB로 스테이커에게 지급되며 최종 줄 위치에 따라 두 팀이 나눕니다.",
+    "pools.empty": "아직 스테이킹한 사람이 없습니다",
+    "rules.title": "작동 방식",
+    "rules.tax": "출시 후 30일 동안 매수 3%, 매도 5% 세금이 붙습니다. 그중 80%는 BNB로 이 볼트에 들어오고 20%는 디플레이션 수수료입니다.",
+    "rules.end": "30일 뒤 세금이 끝나면 새 보상도 끝납니다. 이미 받은 보상은 계속 받을 수 있습니다.",
+    "rules.split": "주장이 볼트 BNB의 {captains}%를 먼저 받고, 나머지는 스테이커가 최종 줄 위치에 따라 두 팀이 나눕니다.",
+    "rules.empty": "한 팀에 스테이커가 없으면 그 몫은 다른 팀으로 갑니다. 두 팀 모두 없으면 누군가 스테이킹할 때까지 보상은 \"스테이커 대기 중\"으로 남습니다.",
+    "rules.unstake": "팀은 한 번만 고릅니다. 언제든 언스테이킹할 수 있고, 이미 받은 보상은 계속 받을 수 있습니다.",
+    "rules.upgrade": "이 볼트는 업그레이드 가능한 프록시이며, 스테이킹된 토큰과 BNB를 보유한 동안에도 그렇습니다. 테스트넷에서는 배포자가 업그레이드할 수 있습니다."
   }
 }
