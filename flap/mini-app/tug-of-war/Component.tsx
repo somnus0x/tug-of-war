@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { concat, decodeEventLog, formatEther, getAddress, isAddress, keccak256, parseEther, bytesToHex, hexToBytes, type Address, type Hex } from "viem";
+import { concat, decodeErrorResult, decodeEventLog, formatEther, getAddress, isAddress, keccak256, parseEther, bytesToHex, hexToBytes, type Address, type Hex } from "viem";
 import { useFlapSdk, useMiniAppRouter } from "@/src/sdk";
 import { FACTORY_ABI, LAUNCHER_ABI, PORTAL_ABI } from "./VaultABI";
 
@@ -312,8 +312,34 @@ function GamePage({ sdk, launcher, go }: { sdk: Sdk; launcher: Address; go: (p: 
   );
 }
 
+type Gate = { ok: boolean; reason: Hex };
+type CaptainView = { team: number; deposited: boolean; allocation: bigint; vested: bigint; claimed: bigint; claimable: bigint; vestEnd: bigint };
+const ERROR_ABI = [...LAUNCHER_ABI, ...FACTORY_ABI].filter(item => item.type === "error");
+const coins = (wei: bigint) => Math.floor(Number(formatEther(wei))).toLocaleString();
+
+// Turns a contract error selector into a short sentence. Unknown names are split into words.
+function useReason(t: Sdk["i18n"]["t"]) {
+  const known: Record<string, string> = {
+    WalletCapExceeded: t("errWalletCap"), TeamLocked: t("errTeamLocked"), BelowCaptainMinimum: t("errCaptainMin"),
+    AcceptWindowClosed: t("errAcceptClosed"), AcceptWindowOpen: t("errAcceptOpen"), BuyInClosed: t("errBuyInClosed"),
+    BuyInOpen: t("errBuyInOpen"), BelowMinRaise: t("errBelowMin"), BelowCreationFloor: t("errFloor"),
+    CreationFloorUnavailable: t("errFloor"), LaunchGraceExpired: t("errGrace"), NothingToClaim: t("errNothingToClaim"),
+    NotLaunched: t("errNotLaunched"), GameCancelled: t("errCancelled"), AlreadyLaunched: t("errLaunched"),
+    CaptainAlreadyIn: t("errCaptainIn"), CaptainsNotIn: t("errCaptainsNotIn"), NothingToRefund: t("errNothingToRefund"),
+    MinRaiseBelowCreationFloor: t("errMinRaiseFloor"), DurationOutOfRange: t("errDuration"),
+    CaptainDepositExceedsWalletCap: t("captainOverCap"), InvalidCaptains: t("errCaptains"),
+  };
+  return (reason: Hex) => {
+    try {
+      const { errorName } = decodeErrorResult({ abi: ERROR_ABI, data: reason });
+      return known[errorName] ?? errorName.replace(/([a-z])([A-Z])/g, "$1 $2");
+    } catch { return reason; }
+  };
+}
+
 function Actions({ sdk, handle, game, player, onDone }: { sdk: Sdk; handle: Handle; game: Game; player: Player | null; onDone: () => void }) {
   const t = sdk.i18n.t;
+  const reasonText = useReason(t);
   const { wallet } = sdk;
   const account = wallet.address;
   const [team, setTeam] = useState<number>(BLUE);
@@ -321,11 +347,13 @@ function Actions({ sdk, handle, game, player, onDone }: { sdk: Sdk; handle: Hand
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ pull: bigint; rope: number; overtime: boolean } | null>(null);
+  const [gates, setGates] = useState<{ deposit?: Gate; contribute?: Gate; launch?: Gate; cancel?: Gate; captain?: CaptainView }>({});
   const wei = parseBnb(amount);
   const lockedTeam = player && player.team !== 0 ? player.team : null;
   const pickTeam = lockedTeam ?? team;
   const captainTeam = same(account, game.config.captainBlue) ? BLUE : same(account, game.config.captainRed) ? RED : 0;
   const captainDone = captainTeam === BLUE ? game.captainDeposited.blue : captainTeam === RED ? game.captainDeposited.red : true;
+  const now = Math.floor(Date.now() / 1000);
 
   useEffect(() => {
     if (game.phase !== PHASE.buyIn || wei === null || wei === 0n) { setPreview(null); return; }
@@ -335,7 +363,29 @@ function Actions({ sdk, handle, game, player, onDone }: { sdk: Sdk; handle: Hand
     return () => { live = false; };
   }, [sdk, handle, game.phase, pickTeam, wei]);
 
-  const send = async (functionName: "contribute" | "depositCaptain" | "launch" | "refund" | "claim", args: unknown[] = [], value?: bigint) => {
+  // The contract's own can* gates decide which actions are open and why not.
+  useEffect(() => {
+    let live = true;
+    const gate = (functionName: "canDepositCaptain" | "canContribute" | "canLaunch" | "canCancel", args: unknown[] = []) =>
+      sdk.readContract<readonly [boolean, Hex]>({ contract: handle, abi: LAUNCHER_ABI, functionName, args })
+        .then(([ok, reason]) => ({ ok, reason })).catch(() => undefined);
+    (async () => {
+      const next: typeof gates = {};
+      if (game.phase === PHASE.awaitingCaptains) {
+        next.cancel = await gate("canCancel");
+        if (account && captainTeam && !captainDone && wei !== null && wei > 0n) next.deposit = await gate("canDepositCaptain", [account, wei]);
+      }
+      if (game.phase === PHASE.buyIn && account && wei !== null && wei > 0n) next.contribute = await gate("canContribute", [account, pickTeam, wei]);
+      if (game.phase === PHASE.awaitingLaunch) next.launch = await gate("canLaunch");
+      if (game.phase === PHASE.launched && account && captainTeam) {
+        next.captain = await sdk.readContract<CaptainView>({ contract: handle, abi: LAUNCHER_ABI, functionName: "getCaptain", args: [account] }).catch(() => undefined);
+      }
+      if (live) setGates(next);
+    })();
+    return () => { live = false; };
+  }, [sdk, handle, game, account, captainTeam, captainDone, wei, pickTeam]);
+
+  const send = async (functionName: "contribute" | "depositCaptain" | "launch" | "refund" | "claim" | "claimCaptain" | "cancel", args: unknown[] = [], value?: bigint) => {
     if (busy) return;
     setBusy(true); setNote(null);
     try {
@@ -356,17 +406,33 @@ function Actions({ sdk, handle, game, player, onDone }: { sdk: Sdk; handle: Hand
   if (!wallet.isConnected) return <div style={box}><p style={{ margin: "0 0 12px", color: C.soft }}>{t("connectToPlay")}</p><Btn onClick={() => wallet.connect()}>{t("connect")}</Btn></div>;
   if (wallet.isWrongNetwork) return <div style={box}><Btn onClick={() => void wallet.switchChain()} disabled={wallet.isSwitchingChain}>{t("switchChain")}</Btn></div>;
 
+  const blocked = (g?: Gate) => (g && !g.ok ? <span style={{ fontSize: 12, color: C.red }}>{reasonText(g.reason)}</span> : null);
   const rows: ReactNode[] = [];
-  if (game.phase === PHASE.awaitingCaptains && captainTeam && !captainDone) {
-    rows.push(
-      <div key="cap" style={{ display: "grid", gap: 10 }}>
-        <strong>{t("captainDepositTitle")}</strong>
-        <Field label={t("amount")} value={amount} onChange={setAmount} hint={t("captainMin", undefined, { v: bnb(game.config.captainMinDeposit) })} />
-        <Btn tone={captainTeam === BLUE ? "blue" : "red"} disabled={busy || wei === null || wei < game.config.captainMinDeposit} onClick={() => wei !== null && send("depositCaptain", [], wei)}>{t("depositCaptain")}</Btn>
-      </div>,
-    );
+
+  if (game.phase === PHASE.awaitingCaptains) {
+    const minutesLeft = Math.max(0, Math.ceil((Number(game.acceptDeadline) - now) / 60));
+    rows.push(<span key="window" style={{ fontSize: 13, color: C.soft }}>{minutesLeft > 0 ? t("acceptLeft", undefined, { n: String(minutesLeft) }) : t("acceptOver")}</span>);
+    if (captainTeam && !captainDone) {
+      rows.push(
+        <div key="cap" style={{ display: "grid", gap: 10 }}>
+          <strong>{t("captainDepositTitle")}</strong>
+          <Field label={t("amount")} value={amount} onChange={setAmount} hint={t("captainMin", undefined, { v: bnb(game.config.captainMinDeposit) })} />
+          <Btn tone={captainTeam === BLUE ? "blue" : "red"} disabled={busy || wei === null || gates.deposit?.ok !== true} onClick={() => wei !== null && send("depositCaptain", [], wei)}>{t("depositCaptain")}</Btn>
+          {blocked(gates.deposit)}
+        </div>,
+      );
+    } else {
+      rows.push(<p key="wait" style={{ margin: 0, color: C.soft }}>{t("waitingCaptains")}</p>);
+    }
+    if (gates.cancel?.ok) {
+      rows.push(
+        <div key="cancel" style={{ display: "grid", gap: 8 }}>
+          <span style={{ fontSize: 13, color: C.soft }}>{t("cancelReady")}</span>
+          <Btn tone="ghost" disabled={busy} onClick={() => send("cancel")}>{t("cancelGame")}</Btn>
+        </div>,
+      );
+    }
   }
-  if (game.phase === PHASE.awaitingCaptains && !(captainTeam && !captainDone)) rows.push(<p key="wait" style={{ margin: 0, color: C.soft }}>{t("waitingCaptains")}</p>);
   if (game.phase === PHASE.buyIn) {
     rows.push(
       <div key="pull" style={{ display: "grid", gap: 12 }}>
@@ -378,15 +444,37 @@ function Actions({ sdk, handle, game, player, onDone }: { sdk: Sdk; handle: Hand
         {lockedTeam && <span style={{ fontSize: 12, color: C.soft }}>{t("teamLocked")}</span>}
         <Field label={t("amount")} value={amount} onChange={setAmount} hint={player ? t("capLeft", undefined, { v: bnb(player.remainingCap) }) : undefined} />
         {preview && <span style={{ fontSize: 13, color: C.soft }}>{t("previewLine", undefined, { pull: Number(formatEther(preview.pull)).toFixed(3), rope: pct(preview.rope) })}{preview.overtime ? ` · ${t("overtime")}` : ""}</span>}
-        <Btn tone={pickTeam === BLUE ? "blue" : "red"} disabled={busy || wei === null || wei === 0n} onClick={() => wei !== null && send("contribute", [pickTeam], wei)}>
+        <Btn tone={pickTeam === BLUE ? "blue" : "red"} disabled={busy || wei === null || wei === 0n || gates.contribute?.ok !== true} onClick={() => wei !== null && send("contribute", [pickTeam], wei)}>
           {pickTeam === BLUE ? t("pullBlue") : t("pullRed")}
         </Btn>
+        {blocked(gates.contribute)}
       </div>,
     );
   }
-  if (game.phase === PHASE.awaitingLaunch) rows.push(<div key="launch" style={{ display: "grid", gap: 8 }}><span style={{ color: C.soft }}>{t("launchReady")}</span><Btn disabled={busy} onClick={() => send("launch")}>{t("launch")}</Btn></div>);
+  if (game.phase === PHASE.awaitingLaunch) {
+    rows.push(
+      <div key="launch" style={{ display: "grid", gap: 8 }}>
+        <span style={{ color: C.soft }}>{t("launchReady")}</span>
+        <Btn disabled={busy || gates.launch?.ok !== true} onClick={() => send("launch")}>{t("launch")}</Btn>
+        {blocked(gates.launch)}
+      </div>,
+    );
+  }
   if (player && player.refundable > 0n) rows.push(<Btn key="refund" disabled={busy} onClick={() => send("refund")}>{t("refund", undefined, { v: bnb(player.refundable) })}</Btn>);
   if (player && player.claimable > 0n) rows.push(<Btn key="claim" disabled={busy} onClick={() => send("claim")}>{t("claim")}</Btn>);
+  if (gates.captain && gates.captain.allocation > 0n) {
+    const c = gates.captain;
+    rows.push(
+      <div key="captain" style={{ display: "grid", gap: 8 }}>
+        <span style={{ fontSize: 13, color: captainTeam === BLUE ? C.blue : C.red }}>
+          {t("captainCoins", undefined, { vested: coins(c.vested), total: coins(c.allocation), claimed: coins(c.claimed) })}
+        </span>
+        {c.claimable > 0n
+          ? <Btn tone={captainTeam === BLUE ? "blue" : "red"} disabled={busy} onClick={() => send("claimCaptain")}>{t("claimCaptain", undefined, { v: coins(c.claimable) })}</Btn>
+          : <span style={{ fontSize: 12, color: C.soft }}>{t("captainNothingYet")}</span>}
+      </div>,
+    );
+  }
   if (player && player.contribution > 0n) {
     rows.push(<span key="me" style={{ fontSize: 13, color: C.soft }}>{t("yourPosition", undefined, { team: player.team === BLUE ? t("blue") : t("red"), v: bnb(player.contribution), pull: Number(formatEther(player.pull)).toFixed(3) })}</span>);
   }
@@ -454,6 +542,9 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
   const [tries, setTries] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [floor, setFloor] = useState<bigint | null>(null);
+  const [durationRange, setDurationRange] = useState<{ min: bigint; max: bigint } | null>(null);
+  const [fee, setFee] = useState<bigint | null>(null);
+  const reasonText = useReason(t);
   const stop = useRef(false);
 
   useEffect(() => {
@@ -464,14 +555,16 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
       setForm(f => ({ ...f, minutes: c.duration >= 60n ? String(c.duration / 60n) : f.minutes, minRaise: pick(c.minRaise, f.minRaise), walletCap: pick(c.walletCap, f.walletCap), captainMin: pick(c.captainMinDeposit, f.captainMin) }));
     }).catch(() => setError(t("loadFailed")));
     // The factory rejects a minimum raise below limits().minRaiseFloor. Start the form at that floor, rounded up to 0.01.
-    sdk.readContract<{ minRaiseFloor: bigint }>({ address: "0xbFc1ccCB2D6a611219D387eC9A67a9DCF10C5431", abi: FACTORY_ABI, functionName: "limits" }).then(l => {
+    sdk.readContract<{ minRaiseFloor: bigint; duration: { min: bigint; max: bigint } }>({ address: "0xbFc1ccCB2D6a611219D387eC9A67a9DCF10C5431", abi: FACTORY_ABI, functionName: "limits" }).then(l => {
       const step = 10n ** 16n;
       setFloor(l.minRaiseFloor);
+      setDurationRange(l.duration);
       setForm(f => {
         const current = parseBnb(f.minRaise);
         return current !== null && current >= l.minRaiseFloor ? f : { ...f, minRaise: formatEther(((l.minRaiseFloor + step - 1n) / step) * step) };
       });
     }).catch(() => setError(t("loadFailed")));
+    sdk.readContract<bigint>({ address: "0x000042108465206185A077Edc3F3fd2b49060000", abi: PORTAL_ABI, functionName: "SALT_LOCK_FEE" }).then(setFee).catch(() => setFee(null));
     return () => { stop.current = true; };
   }, [sdk, t]);
 
@@ -482,9 +575,11 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
   const set = (k: keyof typeof form) => (v: string) => setForm(f => ({ ...f, [k]: v }));
   const minRaise = parseBnb(form.minRaise), walletCap = parseBnb(form.walletCap), captainMin = parseBnb(form.captainMin);
   const minutes = /^[1-9][0-9]{0,5}$/.test(form.minutes) ? BigInt(form.minutes) : null;
+  // Check the clock against limits() before the salt search, since the factory checks the salt first.
+  const clockOk = minutes !== null && (durationRange === null || (minutes * 60n >= durationRange.min && minutes * 60n <= durationRange.max));
   const ready = !!base && form.name.trim().length > 0 && form.name.length <= 32 && /^[A-Za-z0-9]{1,10}$/.test(form.symbol)
     && isAddress(form.captainBlue) && isAddress(form.captainRed) && !same(form.captainBlue, form.captainRed)
-    && minRaise !== null && minRaise > 0n && (floor === null || minRaise >= floor) && walletCap !== null && walletCap > 0n && captainMin !== null && captainMin > 0n && captainMin <= walletCap && minutes !== null;
+    && minRaise !== null && minRaise > 0n && (floor === null || minRaise >= floor) && walletCap !== null && walletCap > 0n && captainMin !== null && captainMin > 0n && captainMin <= walletCap && clockOk;
 
   const create = async () => {
     if (!base || !ready || stage !== "idle") return;
@@ -508,7 +603,7 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
         captainBlue: getAddress(form.captainBlue), captainRed: getAddress(form.captainRed),
       };
       const [ok, reason] = await sdk.readContract<readonly [boolean, Hex]>({ address: "0xbFc1ccCB2D6a611219D387eC9A67a9DCF10C5431", abi: FACTORY_ABI, functionName: "validateConfig", args: [config] });
-      if (!ok) throw new Error(t("invalidConfig", undefined, { reason }));
+      if (!ok) throw new Error(t("invalidConfig", undefined, { reason: reasonText(reason) }));
       const data = await sdk.readContract<Hex>({ address: "0xbFc1ccCB2D6a611219D387eC9A67a9DCF10C5431", abi: FACTORY_ABI, functionName: "encodeConfig", args: [config] });
       const fee = await sdk.readContract<bigint>({ address: "0x000042108465206185A077Edc3F3fd2b49060000", abi: PORTAL_ABI, functionName: "SALT_LOCK_FEE" });
 
@@ -547,7 +642,7 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
         <Field label={t("coinSymbol")} value={form.symbol} onChange={set("symbol")} placeholder="ROPE" />
         <Field label={t("captainBlue")} value={form.captainBlue} onChange={set("captainBlue")} placeholder="0x…" />
         <Field label={t("captainRed")} value={form.captainRed} onChange={set("captainRed")} placeholder="0x…" />
-        <Field label={t("clockMinutes")} value={form.minutes} onChange={set("minutes")} />
+        <Field label={t("clockMinutes")} value={form.minutes} onChange={set("minutes")} hint={durationRange ? t("clockRange", undefined, { min: String(durationRange.min / 60n), max: String(durationRange.max / 60n) }) : undefined} />
         <Field label={t("minRaise")} value={form.minRaise} onChange={set("minRaise")} hint={t("minRaiseHint", undefined, { v: floor === null ? "—" : bnb(floor) })} />
         <Field label={t("walletCap")} value={form.walletCap} onChange={set("walletCap")} />
         <Field label={t("captainMinField")} value={form.captainMin} onChange={set("captainMin")} hint={captainMin !== null && walletCap !== null && captainMin > walletCap ? t("captainOverCap") : undefined} />
@@ -555,7 +650,7 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
       {!wallet.isConnected ? <Btn onClick={() => wallet.connect()}>{t("connect")}</Btn>
         : wallet.isWrongNetwork ? <Btn onClick={() => void wallet.switchChain()} disabled={wallet.isSwitchingChain}>{t("switchChain")}</Btn>
         : <Btn disabled={!ready || stage !== "idle"} onClick={() => void create()}>{t("createGame")}</Btn>}
-      <span style={{ fontSize: 12, color: C.soft }}>{t("createFee")}</span>
+      <span style={{ fontSize: 12, color: C.soft }}>{t("createFee", undefined, { v: fee === null ? "—" : bnb(fee) })}</span>
       <span style={{ fontSize: 12, color: C.soft }}>{t("fixedRulesLine")}</span>
       <Rules t={t} open />
       {stageText && <span role="status" style={{ color: C.gold, fontSize: 13 }}>{stageText}</span>}
