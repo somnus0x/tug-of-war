@@ -9,7 +9,7 @@ type Wallet = Readonly<{
   connect(): void;
   switchChain(): Promise<void>;
 }>;
-type Action = "depositCaptain" | "cancel" | "launch" | "scheduleAutoLaunch" | "refund" | "claim" | "claimCaptain";
+type Action = "depositCaptain" | "cancel" | "launch" | "refund" | "claim" | "claimCaptain";
 type Submission = { status: "success" | "pending" | "reverted" | "unverified"; hash: string; launcherAddress?: string };
 type AbiParameter = { name: string; type: string; components?: readonly AbiParameter[] };
 type Host = Readonly<{
@@ -28,7 +28,7 @@ type Snapshot = Readonly<{
   phase?: string | null; raised?: string | null; minRaise?: string | null; deadline?: string | null;
   ropeBps?: string | null; finalBlueShareBps?: string | null; launched?: boolean | null;
   token?: string | null; vault?: string | null; captainBlue?: string | null; captainRed?: string | null;
-  autoLaunchQuote?: string | null; contribution?: string | null; teamOf?: string | null; pullOf?: string | null;
+  contribution?: string | null; teamOf?: string | null; pullOf?: string | null;
 }>;
 type ConfigProps = { context: Readonly<{ identity: Identity; locale: string; previewOnly?: boolean }>; messages: Messages; host?: Host };
 type DetailProps = {
@@ -184,6 +184,19 @@ function Receipt({ receipt, m }: { receipt: Submission | null; m: Messages }) {
   );
 }
 
+// Plain-language rules, from TugLauncher constants and the default game config.
+const RULE_KEYS = ["rulesRaise", "rulesSplit", "rulesRope", "rulesRefund", "rulesTax", "rulesCaptains", "rulesUpgrade"] as const;
+function Rules({ m, open = false }: { m: Messages; open?: boolean }) {
+  return (
+    <details open={open} style={{ borderTop: `2px solid ${C.line}`, paddingTop: 10 }}>
+      <summary style={{ cursor: "pointer", fontWeight: 700 }}>{m.rulesTitle}</summary>
+      <ul style={{ margin: "10px 0 0", paddingLeft: 18, display: "grid", gap: 6, fontSize: 13, color: C.soft }}>
+        {RULE_KEYS.map(key => <li key={key}>{m[key]}</li>)}
+      </ul>
+    </details>
+  );
+}
+
 // ---------- create ----------
 
 const blankForm = { name: "", symbol: "", captainBlue: "", captainRed: "", minutes: "60", minRaise: "2.15", walletCap: "1", captainMin: "0.1" };
@@ -198,6 +211,8 @@ function reviewForm(form: Form) {
   if (!addressPattern.test(blue) || !addressPattern.test(red) || same(blue, red)) return null;
   if (minutes === null || minutes * 60 < MIN_DURATION || minutes * 60 > MAX_DURATION) return null;
   if (minRaise === null || minRaise < MIN_RAISE_FLOOR || walletCap === null || walletCap === 0n || captainMin === null || captainMin === 0n) return null;
+  // The factory rejects a captain deposit above the per-wallet cap (CaptainDepositExceedsWalletCap).
+  if (captainMin > walletCap) return null;
   return { name, symbol, captainBlue: blue, captainRed: red, duration: BigInt(minutes * 60), minRaise, walletCap, captainMin };
 }
 type Draft = NonNullable<ReturnType<typeof reviewForm>>;
@@ -226,6 +241,8 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
   const raiseLow = form.minRaise !== "" && (minRaise === null || minRaise < MIN_RAISE_FLOOR);
   const clockBad = form.minutes !== "" && (minutes === null || minutes * 60 > MAX_DURATION);
   const captainsSame = form.captainBlue !== "" && same(form.captainBlue.trim(), form.captainRed.trim());
+  const capWallet = parseBnb(form.walletCap), capCaptain = parseBnb(form.captainMin);
+  const captainOverCap = capWallet !== null && capCaptain !== null && capCaptain > capWallet;
 
   const update = (key: keyof Form) => (value: string) => {
     setForm(current => ({ ...current, [key]: value }));
@@ -319,7 +336,7 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
             <Field label={m.clockMinutes} hint={clockBad ? m.clockRange : m.clockHint} bad={clockBad}><input value={form.minutes} inputMode="numeric" style={input} onChange={e => update("minutes")(e.target.value)} /></Field>
             <Field label={m.minRaise} hint={raiseLow ? m.minRaiseLow : m.minRaiseHint} bad={raiseLow}><input value={form.minRaise} inputMode="decimal" style={input} onChange={e => update("minRaise")(e.target.value)} /></Field>
             <Field label={m.walletCap}><input value={form.walletCap} inputMode="decimal" style={input} onChange={e => update("walletCap")(e.target.value)} /></Field>
-            <Field label={m.captainMin}><input value={form.captainMin} inputMode="decimal" style={input} onChange={e => update("captainMin")(e.target.value)} /></Field>
+            <Field label={m.captainMin} hint={captainOverCap ? m.captainOverCap : undefined} bad={captainOverCap}><input value={form.captainMin} inputMode="decimal" style={input} onChange={e => update("captainMin")(e.target.value)} /></Field>
           </div>
         </fieldset>
 
@@ -331,7 +348,9 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
             {v && <Datum label={m.rules}>{m.rulesLine.replace("{min}", String(Number(v.duration) / 60)).replace("{raise}", decimal(v.minRaise)).replace("{cap}", decimal(v.walletCap))}</Datum>}
             {v && canTransact && <Datum label={m.creationFee}>{bnb(units(review?.fee), "—")}</Datum>}
             <Datum label={m.tokenEnds}>…7777</Datum>
+            {v && <Datum label={m.fixedRules}>{m.fixedRulesLine}</Datum>}
           </dl>
+          <Rules m={m} open={!!review} />
           <p role="status" style={{ ...muted, color: C.cream, borderTop: `2px solid ${C.line}`, paddingTop: 10 }}>
             {stage ?? (review ? canTransact ? (sameWallet ? m.confirmReady : m.prepareHelp) : m.reviewOnly : draft ? m.draftReady : m.draftIncomplete)}
           </p>
@@ -374,9 +393,8 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
   const phase = s?.phase ?? null;
   const raised = units(s?.raised), minRaise = units(s?.minRaise), deadline = units(s?.deadline);
   const launched = s?.launched === true || phase === PHASE.launched;
-  const rope = Number(units(launched ? s?.finalBlueShareBps : s?.ropeBps) ?? 5000n);
+  const ropeRaw = units(launched ? s?.finalBlueShareBps : s?.ropeBps);
   const mine = units(s?.contribution), pull = units(s?.pullOf), team = s?.teamOf ?? null;
-  const quote = units(s?.autoLaunchQuote);
   const token = s?.token && addressPattern.test(s.token) ? s.token : null;
   const account = host?.wallet?.account?.toLowerCase() ?? null;
   const wrongChain = host?.wallet?.chainId !== identity.chainId;
@@ -399,18 +417,17 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
     depositCaptain: phase === PHASE.awaitingCaptains && !!captainTeam && mine === 0n && depositWei !== null && depositWei > 0n,
     cancel: phase === PHASE.awaitingCaptains,
     launch: phase === PHASE.awaitingLaunch,
-    scheduleAutoLaunch: phase === PHASE.buyIn && quote !== null && quote > 0n,
     refund: phase === PHASE.refunding && mine !== null && mine > 0n,
     claim: launched && mine !== null && mine > 0n,
     claimCaptain: launched && !!captainTeam,
   };
   const labels: Record<Action, string> = {
-    depositCaptain: m.depositCaptain, cancel: m.cancel, launch: m.launch, scheduleAutoLaunch: m.scheduleAutoLaunch,
+    depositCaptain: m.depositCaptain, cancel: m.cancel, launch: m.launch,
     refund: m.refund, claim: m.claim, claimCaptain: m.claimCaptain,
   };
   const ready = (action: Action) => available[action] && !(receipt?.status === "success" && current?.action === action);
-  const valueFor = (action: Action) => (action === "depositCaptain" ? depositWei?.toString() : action === "scheduleAutoLaunch" ? quote?.toString() : undefined);
-  const order: Action[] = ["depositCaptain", "launch", "refund", "claim", "claimCaptain", "scheduleAutoLaunch", "cancel"];
+  const valueFor = (action: Action) => (action === "depositCaptain" ? depositWei?.toString() : undefined);
+  const order: Action[] = ["depositCaptain", "launch", "refund", "claim", "claimCaptain", "cancel"];
   const stale = !!review && (!ready(review.action) || review.account !== account || wrongChain || review.valueWei !== valueFor(review.action));
 
   function start(action: Action) {
@@ -475,7 +492,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
                 </span>
               </div>
               {progress !== null && <p style={muted}>{m.raisedOf.replace("{min}", bnb(minRaise, "—"))} · {progress.toFixed(1)}%</p>}
-              <Rope blueBps={rope} label={launched ? m.finalRope : m.liveRope} />
+              {ropeRaw !== null ? <Rope blueBps={Number(ropeRaw)} label={launched ? m.finalRope : m.liveRope} /> : <p style={muted}>{m.ropeUnavailable}</p>}
               {!s && <p role="status" style={muted}>{m.noData}</p>}
             </div>
 
@@ -501,7 +518,6 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
                   </Field>
                 )}
                 {phase === PHASE.awaitingCaptains && <p style={muted}>{m.cancelHint}</p>}
-                {phase === PHASE.buyIn && quote !== null && quote > 0n && <p style={muted}>{m.autoLaunchHint.replace("{v}", bnb(quote, "—"))}</p>}
 
                 {review ? (
                   <div style={{ border: `3px solid ${C.line}`, padding: 12, display: "grid", gap: 10 }}>
@@ -520,7 +536,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
                       : order.filter(action => available[action]).length === 0 ? <p style={muted}>{m.nothingToDo}</p>
                       : order.filter(action => available[action]).map(action => (
                         <button key={action} type="button" disabled={busy || !ready(action)}
-                          style={button(action === "cancel" || action === "scheduleAutoLaunch" ? "ghost" : action === "depositCaptain" ? (captainTeam === "1" ? "blue" : "red") : "lime", busy || !ready(action))}
+                          style={button(action === "cancel" ? "ghost" : action === "depositCaptain" ? (captainTeam === "1" ? "blue" : "red") : "lime", busy || !ready(action))}
                           onClick={() => start(action)}>{labels[action]}</button>
                       ))}
                   </div>
@@ -540,6 +556,8 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
                 <button type="button" style={button()} onClick={() => go(`/bnb-testnet/${token.toLowerCase()}`)}>{m.openToken}</button>
               </div>
             )}
+
+            <Rules m={m} />
 
             <details style={{ borderTop: `2px solid ${C.line}`, paddingTop: 10 }}>
               <summary style={{ cursor: "pointer", fontWeight: 700 }}>{m.contracts}</summary>

@@ -306,6 +306,7 @@ function GamePage({ sdk, launcher, go }: { sdk: Sdk; launcher: Address; go: (p: 
       </div>
 
       <Actions sdk={sdk} handle={handle} game={game} player={player} onDone={refresh} />
+      <Rules t={t} />
 
     </div>
   );
@@ -399,6 +400,19 @@ function Actions({ sdk, handle, game, player, onDone }: { sdk: Sdk; handle: Hand
   );
 }
 
+// Plain-language rules, from TugLauncher constants and the default game config.
+function Rules({ t, open = false }: { t: Sdk["i18n"]["t"]; open?: boolean }) {
+  const lines = [t("rulesRaise"), t("rulesSplit"), t("rulesRope"), t("rulesRefund"), t("rulesTax"), t("rulesCaptains"), t("rulesUpgrade")];
+  return (
+    <details open={open} style={{ ...box, display: "block" }}>
+      <summary style={{ cursor: "pointer", fontWeight: 700 }}>{t("rulesTitle")}</summary>
+      <ul style={{ margin: "12px 0 0", paddingLeft: 18, display: "grid", gap: 6, fontSize: 13, color: C.soft }}>
+        {lines.map(line => <li key={line}>{line}</li>)}
+      </ul>
+    </details>
+  );
+}
+
 // ---------- create ----------
 
 // EIP-1167 minimal proxy creation code, split so it is not mistaken for an address.
@@ -470,7 +484,7 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
   const minutes = /^[1-9][0-9]{0,5}$/.test(form.minutes) ? BigInt(form.minutes) : null;
   const ready = !!base && form.name.trim().length > 0 && form.name.length <= 32 && /^[A-Za-z0-9]{1,10}$/.test(form.symbol)
     && isAddress(form.captainBlue) && isAddress(form.captainRed) && !same(form.captainBlue, form.captainRed)
-    && minRaise !== null && minRaise > 0n && (floor === null || minRaise >= floor) && walletCap !== null && walletCap > 0n && captainMin !== null && captainMin > 0n && minutes !== null;
+    && minRaise !== null && minRaise > 0n && (floor === null || minRaise >= floor) && walletCap !== null && walletCap > 0n && captainMin !== null && captainMin > 0n && captainMin <= walletCap && minutes !== null;
 
   const create = async () => {
     if (!base || !ready || stage !== "idle") return;
@@ -536,12 +550,14 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
         <Field label={t("clockMinutes")} value={form.minutes} onChange={set("minutes")} />
         <Field label={t("minRaise")} value={form.minRaise} onChange={set("minRaise")} hint={t("minRaiseHint", undefined, { v: floor === null ? "—" : bnb(floor) })} />
         <Field label={t("walletCap")} value={form.walletCap} onChange={set("walletCap")} />
-        <Field label={t("captainMinField")} value={form.captainMin} onChange={set("captainMin")} />
+        <Field label={t("captainMinField")} value={form.captainMin} onChange={set("captainMin")} hint={captainMin !== null && walletCap !== null && captainMin > walletCap ? t("captainOverCap") : undefined} />
       </div>
       {!wallet.isConnected ? <Btn onClick={() => wallet.connect()}>{t("connect")}</Btn>
         : wallet.isWrongNetwork ? <Btn onClick={() => void wallet.switchChain()} disabled={wallet.isSwitchingChain}>{t("switchChain")}</Btn>
         : <Btn disabled={!ready || stage !== "idle"} onClick={() => void create()}>{t("createGame")}</Btn>}
       <span style={{ fontSize: 12, color: C.soft }}>{t("createFee")}</span>
+      <span style={{ fontSize: 12, color: C.soft }}>{t("fixedRulesLine")}</span>
+      <Rules t={t} open />
       {stageText && <span role="status" style={{ color: C.gold, fontSize: 13 }}>{stageText}</span>}
       {error && <span role="alert" style={{ color: C.red, fontSize: 13 }}>{error}</span>}
     </div>
