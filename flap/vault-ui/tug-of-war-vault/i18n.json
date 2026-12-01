@@ -79,7 +79,7 @@
     "rules.split": "Captains take {captains}% of the vault's BNB first. Stakers share the rest, split between the crews by the final rope.",
     "rules.empty": "If one crew has no stakers, its share goes to the other crew. If neither has stakers, rewards wait as \"Waiting for stakers\" until someone stakes.",
     "rules.unstake": "You pick a crew once. You can unstake any time, and rewards already earned stay claimable.",
-    "rules.upgrade": "This vault is an upgradeable proxy, including while it holds staked tokens and BNB. On testnet the deployer can upgrade it."
+    "rules.upgrade": "This vault is an upgradeable proxy, including while it holds staked tokens and BNB. Only Flap's Guardian (0x00004d58…0000) can upgrade it."
   },
   "zh": {
     "title": "拔河金库",
@@ -161,7 +161,7 @@
     "rules.split": "队长先获得金库 BNB 的 {captains}%，其余由质押者按最终绳位在两队间分配。",
     "rules.empty": "如果某一队没有质押者，它的份额会转给另一队。如果两队都没有质押者，奖励会显示为「等待质押者」，直到有人质押。",
     "rules.unstake": "队伍只能选择一次。你可以随时取消质押，已获得的奖励仍可领取。",
-    "rules.upgrade": "本金库是可升级代理，持有质押代币和 BNB 时也可升级。在测试网上由部署者升级。"
+    "rules.upgrade": "本金库是可升级代理，持有质押代币和 BNB 时也可升级。只有 Flap 的 Guardian（0x00004d58…0000）可以升级。"
   },
   "ko": {
     "title": "줄다리기 금고",
@@ -243,6 +243,6 @@
     "rules.split": "주장이 볼트 BNB의 {captains}%를 먼저 받고, 나머지는 스테이커가 최종 줄 위치에 따라 두 팀이 나눕니다.",
     "rules.empty": "한 팀에 스테이커가 없으면 그 몫은 다른 팀으로 갑니다. 두 팀 모두 없으면 누군가 스테이킹할 때까지 보상은 \"스테이커 대기 중\"으로 남습니다.",
     "rules.unstake": "팀은 한 번만 고릅니다. 언제든 언스테이킹할 수 있고, 이미 받은 보상은 계속 받을 수 있습니다.",
-    "rules.upgrade": "이 볼트는 업그레이드 가능한 프록시이며, 스테이킹된 토큰과 BNB를 보유한 동안에도 그렇습니다. 테스트넷에서는 배포자가 업그레이드할 수 있습니다."
+    "rules.upgrade": "이 볼트는 업그레이드 가능한 프록시이며, 스테이킹된 토큰과 BNB를 보유한 동안에도 그렇습니다. Flap의 Guardian(0x00004d58…0000)만 업그레이드할 수 있습니다."
   }
 }

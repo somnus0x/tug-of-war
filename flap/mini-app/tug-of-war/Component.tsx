@@ -306,7 +306,7 @@ function GamePage({ sdk, launcher, go }: { sdk: Sdk; launcher: Address; go: (p: 
       </div>
 
       <Actions sdk={sdk} handle={handle} game={game} player={player} onDone={refresh} />
-      <Rules t={t} />
+      <Rules t={t} config={game.config} />
 
     </div>
   );
@@ -416,7 +416,7 @@ function Actions({ sdk, handle, game, player, onDone }: { sdk: Sdk; handle: Hand
       rows.push(
         <div key="cap" style={{ display: "grid", gap: 10 }}>
           <strong>{t("captainDepositTitle")}</strong>
-          <Field label={t("amount")} value={amount} onChange={setAmount} hint={t("captainMin", undefined, { v: bnb(game.config.captainMinDeposit) })} />
+          <Field label={t("amount")} value={amount} onChange={setAmount} hint={t("captainRange", undefined, { min: bnb(game.config.captainMinDeposit), max: bnb(game.config.walletCap) })} />
           <Btn tone={captainTeam === BLUE ? "blue" : "red"} disabled={busy || wei === null || gates.deposit?.ok !== true} onClick={() => wei !== null && send("depositCaptain", [], wei)}>{t("depositCaptain")}</Btn>
           {blocked(gates.deposit)}
         </div>,
@@ -441,7 +441,7 @@ function Actions({ sdk, handle, game, player, onDone }: { sdk: Sdk; handle: Hand
           <Btn tone={pickTeam === BLUE ? "blue" : "ghost"} disabled={!!lockedTeam && lockedTeam !== BLUE} onClick={() => setTeam(BLUE)} wide>{t("blue")}</Btn>
           <Btn tone={pickTeam === RED ? "red" : "ghost"} disabled={!!lockedTeam && lockedTeam !== RED} onClick={() => setTeam(RED)} wide>{t("red")}</Btn>
         </div>
-        {lockedTeam && <span style={{ fontSize: 12, color: C.soft }}>{t("teamLocked")}</span>}
+        <span style={{ fontSize: 12, color: C.soft }}>{lockedTeam ? t("teamLocked") : t("teamPickOnce")}</span>
         <Field label={t("amount")} value={amount} onChange={setAmount} hint={player ? t("capLeft", undefined, { v: bnb(player.remainingCap) }) : undefined} />
         {preview && <span style={{ fontSize: 13, color: C.soft }}>{t("previewLine", undefined, { pull: Number(formatEther(preview.pull)).toFixed(3), rope: pct(preview.rope) })}{preview.overtime ? ` · ${t("overtime")}` : ""}</span>}
         <Btn tone={pickTeam === BLUE ? "blue" : "red"} disabled={busy || wei === null || wei === 0n || gates.contribute?.ok !== true} onClick={() => wei !== null && send("contribute", [pickTeam], wei)}>
@@ -488,9 +488,23 @@ function Actions({ sdk, handle, game, player, onDone }: { sdk: Sdk; handle: Hand
   );
 }
 
-// Plain-language rules, from TugLauncher constants and the default game config.
-function Rules({ t, open = false }: { t: Sdk["i18n"]["t"]; open?: boolean }) {
-  const lines = [t("rulesRaise"), t("rulesSplit"), t("rulesRope"), t("rulesRefund"), t("rulesTax"), t("rulesCaptains"), t("rulesUpgrade")];
+// Plain-language rules. Fixed numbers come from TugLauncher constants; per-game numbers come from the game's own config.
+type RuleConfig = Pick<Config, "maxBonusShareBps" | "captainAllocBps" | "captainVestDuration" | "captainShareBps" | "acceptWindow">;
+const DEFAULT_RULES: RuleConfig = { maxBonusShareBps: 7000, captainAllocBps: 200, captainVestDuration: 2592000n, captainShareBps: 2000, acceptWindow: 3600n };
+const pctOf = (bps: number) => String(Number((bps / 100).toFixed(2)));
+function Rules({ t, config, open = false }: { t: Sdk["i18n"]["t"]; config?: RuleConfig | null; open?: boolean }) {
+  const c = config ?? DEFAULT_RULES;
+  const lines = [
+    t("rulesRaise"),
+    t("rulesMeta"),
+    t("rulesSplit", undefined, { bonus: pctOf(1500 - c.captainAllocBps), captainAlloc: pctOf(c.captainAllocBps), vest: String(Number(c.captainVestDuration / 86400n)) }),
+    t("rulesRope", undefined, { cap: pctOf(c.maxBonusShareBps), loser: pctOf(10000 - c.maxBonusShareBps) }),
+    t("rulesPull"),
+    t("rulesRefund"),
+    t("rulesTax", undefined, { captainShare: pctOf(c.captainShareBps) }),
+    t("rulesCaptains", undefined, { window: String(Number(c.acceptWindow / 60n)) }),
+    t("rulesUpgrade"),
+  ];
   return (
     <details open={open} style={{ ...box, display: "block" }}>
       <summary style={{ cursor: "pointer", fontWeight: 700 }}>{t("rulesTitle")}</summary>
@@ -652,7 +666,7 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
         : <Btn disabled={!ready || stage !== "idle"} onClick={() => void create()}>{t("createGame")}</Btn>}
       <span style={{ fontSize: 12, color: C.soft }}>{t("createFee", undefined, { v: fee === null ? "—" : bnb(fee) })}</span>
       <span style={{ fontSize: 12, color: C.soft }}>{t("fixedRulesLine")}</span>
-      <Rules t={t} open />
+      <Rules t={t} config={base} open />
       {stageText && <span role="status" style={{ color: C.gold, fontSize: 13 }}>{stageText}</span>}
       {error && <span role="alert" style={{ color: C.red, fontSize: 13 }}>{error}</span>}
     </div>

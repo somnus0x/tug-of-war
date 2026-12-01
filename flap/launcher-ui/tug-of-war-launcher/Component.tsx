@@ -184,8 +184,9 @@ function Receipt({ receipt, m }: { receipt: Submission | null; m: Messages }) {
   );
 }
 
-// Plain-language rules, from TugLauncher constants and the default game config.
-const RULE_KEYS = ["rulesRaise", "rulesSplit", "rulesRope", "rulesRefund", "rulesTax", "rulesCaptains", "rulesUpgrade"] as const;
+// Plain-language rules, from TugLauncher constants and the default game config this launcher creates with.
+// The launcher host reads single values only, so the per-game config struct is not readable here; rulesDefaults says so.
+const RULE_KEYS = ["rulesRaise", "rulesMeta", "rulesSplit", "rulesRope", "rulesPull", "rulesRefund", "rulesTax", "rulesCaptains", "rulesUpgrade", "rulesDefaults"] as const;
 function Rules({ m, open = false }: { m: Messages; open?: boolean }) {
   return (
     <details open={open} style={{ borderTop: `2px solid ${C.line}`, paddingTop: 10 }}>
