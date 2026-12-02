@@ -1,0 +1,193 @@
+# Tug of War Launch: pre-audit brief
+
+This brief is for the reviewer of the Tug of War Launch contracts on Flap Pool Launch. It says what is in scope, how to build and test, how the system works, who can do what, and which behaviours are deliberate.
+
+The code is the source of truth. Where this brief and the code disagree, the code is right and we would like to hear about it.
+
+## Scope
+
+Review the commit that contains this file. `src/launcher`, `src/vault`, `src/libraries` and `src/interfaces` have not changed since commit `bc530ef`, which is the source verified on BSC testnet.
+
+| File | Lines | Role |
+|---|---:|---|
+| [`src/launcher/TugLauncher.sol`](../src/launcher/TugLauncher.sol) | 657 | One game: captain deposits, buy-in, launch, refunds, token claims, captain vesting, optional auto-launch |
+| [`src/launcher/TugLauncherFactory.sol`](../src/launcher/TugLauncherFactory.sol) | 241 | Validates a game config and deploys a launcher beacon proxy. Called by the Portal |
+| [`src/vault/TugVault.sol`](../src/vault/TugVault.sol) | 325 | Receives the token's tax in BNB and pays captains and stakers |
+| [`src/vault/TugVaultFactory.sol`](../src/vault/TugVaultFactory.sol) | 94 | Deploys a vault beacon proxy during launch. Called by the Portal |
+| [`src/libraries/TugMath.sol`](../src/libraries/TugMath.sol) | 88 | Pull weight, rope, splits, pro-rata shares, vesting |
+| [`src/interfaces/`](../src/interfaces) | 898 | Types, errors, events and the Portal floor interface |
+
+Out of scope:
+
+- `src/flap/` is copied unchanged from Flap's example repository. [Provenance](../src/flap/README.md)
+- `script/` and `test/` are tooling.
+
+## Build and test
+
+Solidity 0.8.26, EVM `cancun`, optimizer on with 200 runs. [`foundry.toml`](../foundry.toml)
+
+```sh
+cd contracts
+forge install
+forge build
+forge test
+```
+
+The unit tests need no RPC. The fork tests skip unless an RPC is set.
+
+| Suite | Tests | Needs |
+|---|---:|---|
+| `test/unit` | 26 | Nothing |
+| `test/fork` on BSC testnet | 49 | `BSC_TESTNET_RPC_URL` |
+| `test/fork` on BNB Chain | 48 | `TUG_FORK_CHAIN=bsc` and `BSC_RPC_URL` |
+
+```sh
+BSC_TESTNET_RPC_URL=<testnet rpc> forge test
+TUG_FORK_CHAIN=bsc BSC_RPC_URL=<mainnet rpc> forge test --no-match-path 'test/fork/Scripts*'
+```
+
+Every fork test deploys fresh factories against the live Portal on the fork. The BNB Chain run is the same suite with the mainnet Trigger Service and router. `Scripts.fork.t.sol` exercises the testnet deploy scripts and only runs on testnet.
+
+## How it works
+
+A game is a token launch that two teams compete over. The creator names a Blue captain and a Red captain. Players add BNB to one team. When the clock ends, all the BNB becomes the token's liquidity, and the final position of the rope decides how the bonus tokens and the staking rewards are split.
+
+```
+creator ──newLauncher──▶ Portal ──▶ TugLauncherFactory ──deploys──▶ TugLauncher (beacon proxy)
+                                                                        │ lockSalt (pays the salt lock fee)
+captains, players ──BNB──▶ TugLauncher
+anyone ──launch()──▶ TugLauncher ──launchTaxTokenV2{value: raised}──▶ Portal
+                                     Portal ──newVault──▶ TugVaultFactory ──deploys──▶ TugVault (beacon proxy)
+                                     Portal ──initializeDistribution(500,000 tokens)──▶ TugLauncher
+trading tax ──BNB──▶ TugVault ──▶ captains and stakers
+```
+
+### Phases
+
+`TugLauncher.phase()` derives the phase from state and time. Nothing stores it.
+
+| Phase | Entered when | What can happen |
+|---|---|---|
+| 0 Awaiting captains | Creation | A named captain deposits once, inside the accept window. After the window, anyone cancels |
+| 1 Buy-in | Both captains have deposited | Anyone contributes to one team, up to the wallet cap. Anyone schedules auto-launch |
+| 2 Awaiting launch | Deadline passed and the minimum raise is met | Anyone launches, if the Portal's live creation floor is met |
+| 3 Refunding | Deadline passed with the minimum missed, or 24 hours passed without a launch | Each contributor refunds their own BNB |
+| 4 Launched | `launch()` succeeded | Players claim tokens. Captains claim vested tokens |
+| 5 Cancelled | `cancel()` succeeded | The one captain who deposited has been refunded. Nothing else |
+
+### Numbers
+
+Fixed values are constants in [`TugLauncher.sol`](../src/launcher/TugLauncher.sol) lines 31 to 50. Per-game values come from `TugConfig`, bounded by `_configRanges()` in the factory.
+
+- Supply is 1,000,000 tokens. 50% goes to the pool with all the BNB raised. 35% goes to players in proportion to BNB contributed. 15% is the bonus plus the captain allocation.
+- The captain allocation is `captainAllocBps` of supply, from 0 to 5%. It is split between the captains by the final rope and vests linearly from launch.
+- The bonus is the rest of the 15%. It is split between the teams by the final rope and, inside a team, in proportion to pull.
+- Pull is BNB times a weight that falls from 2x at game start to 1x at the original deadline.
+- The final rope is Blue's share of total pull, clamped so neither team gets more than `maxBonusShareBps` (50% to 100%).
+- Overtime: a contribution in the last 60 seconds that changes the leader, or moves into or out of a tie, adds 30 seconds. At most 5 times.
+- The token has a 3% buy tax and a 5% sell tax for 30 days. 80% of the tax goes to the vault and 20% is Flap's deflation slot.
+- In the vault, captains take `captainShareBps` (0 to 50%), split by the final rope. Stakers share the rest in two pools, Blue and Red, split by the final rope.
+
+## Roles and trust
+
+Our contracts have no owner, no pause, no fee collector and no admin-only withdrawal.
+
+| Actor | What it can do |
+|---|---|
+| Flap Portal | Calls `newLauncher` on the launcher factory, `newVault` on the vault factory and `initializeDistribution` on the launcher. Trusted |
+| Flap Guardian | Upgrades the launcher and vault implementations through `upgradeVaultImplementation` on each factory. Nothing else. Trusted |
+| Flap Trigger Service | Calls `trigger(requestId)` on a launcher that scheduled it. Trusted to be the caller it claims to be, not to be on time |
+| Deployer | Calls `setLauncherFactory` once on the vault factory. No power afterwards |
+| Creator | Chooses the config and pays the salt lock fee. No power afterwards |
+| Captains | Deposit in the accept window. Claim vested tokens from the launcher and BNB from the vault |
+| Anyone | Contributes, launches, cancels after the window, refunds their own BNB, claims their own tokens, stakes, syncs the vault |
+
+Each beacon is owned by its factory, and the factory forwards upgrades only from the Guardian. The Guardian address per chain is in [`LaunchVaultAddresses.sol`](../src/flap/LaunchVaultAddresses.sol).
+
+## Where the money is
+
+- BNB from captains and players sits in the launcher until launch, refund or cancel. At launch the launcher sends exactly `raised` to the Portal as pool liquidity.
+- The auto-launch budget is separate BNB from whoever scheduled it. Only that funder can withdraw what is left, once the game has launched or is refunding.
+- 500,000 tokens return to the launcher during launch. Players and captains pull them out with `claim()` and `claimCaptain()`.
+- Tax BNB arrives at the vault through `receive()`. `_sync()` attributes everything above the stored baseline, and every payout lowers the baseline first.
+
+## Properties we rely on
+
+1. A contributor can always get BNB back unless the game launched. Refunds depend only on game state and time, never on a Portal call.
+2. If the Portal's floor or quote reads revert or are disabled, launch is blocked, and after the 24-hour grace the game refunds.
+3. A launcher launches at most once. `launching` is true only inside the launch call, and the vault factory refuses a launcher that is not launching.
+4. `initializeDistribution` accepts only the Portal, only during launch, only once, and only the exact 500,000 tokens.
+5. Token claims never exceed the 500,000 received. Rounding leaves less than one token behind.
+6. A wallet belongs to one team per game. A wallet that played keeps its launcher team in the vault. A wallet that did not play picks a team on its first stake and keeps it.
+7. A wallet's contributions never exceed `walletCap`. A captain's deposit counts toward the cap.
+8. A vault only accepts stakes of its own token, measures what actually arrived, and never pays out more BNB than it received.
+9. The vault factory only serves launchers created by the paired launcher factory.
+
+## Deliberate behaviour
+
+These are choices, listed so they are not reported as surprises.
+
+- **Upgradeable by the Guardian only.** Flap requires this of factories.
+- **The salt lock fee is never returned.** It goes to the Portal at creation, and no path in our contracts pays it back, including cancel and refund.
+- **Refunds open 24 hours after the deadline even if the minimum was met.** This keeps BNB from being stuck when launch is impossible.
+- **The wallet cap is per address.** It does not stop one person using many wallets.
+- **A tie counts as a lead change** for overtime. Pull weight stays at 1x during overtime.
+- **A captain's deposit is a contribution** at 2x weight. A captain may deposit more than the minimum, up to the wallet cap.
+- **Blue is rounded down and Red gets the remainder** in every two-way split.
+- **A team with no pull gets nothing.** The other team takes the whole bonus and its captain the whole captain allocation. This needs `captainMinDeposit` of zero and a zero deposit.
+- **Anyone can launch and anyone can cancel after the accept window.** The creator has no special rights.
+- **The token's metadata is whatever the creator passes**, including empty. There are no tax-exempt addresses and no creator buy.
+- **In the vault, an empty team's share goes to the other team.** If both are empty, staker revenue carries forward and goes to whoever is staked at a later sync.
+- **A recipient that cannot receive BNB only blocks itself.** A staker in that position can still unstake.
+- **`defaultConfig()` returns a 3-minute game.** It is a view helper for the UI. The allowed range is 60 seconds to 7 days.
+- **Nothing sweeps leftovers.** Rounding dust, tokens a player never claims and BNB forced into a contract stay where they are.
+- **`gamesOf(captain)` lists every game that names an address as captain.** Naming a captain needs no consent, so the list can grow for anyone at the cost of a salt lock fee per entry.
+- **A creation can be front-run with its own salt.** Someone who sees the transaction can lock the same salt first and pay the salt lock fee for it. The creator loses gas and mines a new salt.
+- **No storage gaps.** The launcher and vault are final contracts with no reserved slots, and the vault implementation keeps its factory as an immutable. An upgrade has to keep the layout and the factory.
+
+## Known limitations
+
+- **A stake made just before a tax payout takes a full share of it.** Tax reaches the vault in lumps when the token's tax processor dispatches, and anyone can trigger that. The vault credits each lump to whoever is staked at that moment. A holder can therefore stake, dispatch, unstake and claim in one transaction, and take most of a payout from wallets that were staked while it built up. Staked tokens are never at risk; only the BNB yield is. `test_MeasureSameTransactionStakeAgainstHeldStake` measures it: a 9,000-token stake made in the same transaction took 90% of the payout from a 1,000-token stake held for two days. This is open, and we would like the reviewer's view on the fix. Releasing each payout over a fixed window is the option we are considering.
+- **`scheduleAutoLaunch` accepts payment at the exact deadline second of a game that missed its minimum.** The game is already refunding, so the request can never launch and one Trigger Service fee is spent. The rest of the budget is withdrawable.
+- **Auto-launch does not fit the Trigger Service's callback gas cap.** The cap is 2,000,000 gas. Launching used about 4.7 million gas on a BSC testnet fork and about 5.9 million on a BNB Chain fork, so the capped callback reverts and leaves the game unchanged. `test_MeasureTriggerLaunchAgainstCallbackGasCap` measures this. Manual `launch()` is unaffected. Flap's documentation says anyone can retry a failed request through the service with all available gas, which would reach the same launch path. Our UIs do not offer scheduling.
+- **Scheduling costs the fee for six requests up front.** One is spent at once. The rest is the budget for overtime reschedules and is withdrawable by the funder after launch or once refunding.
+
+## Questions for the reviewer
+
+1. **Token Dock.** `DirectLaunchVaultBase` says every deposit and withdrawal of the token must go through `TokenDockRouter`. `TugVault` holds staked tokens itself, and the launcher holds the 500,000-token reserve itself. The token has no dividend slot. Is the dock required here?
+2. **Guardian access.** `TugVault.claimCaptain` is the only caller-restricted function in the vault, and it pays its caller. Does the rule that every permissioned vault function also accepts the Guardian apply to it?
+3. **Trigger Service gas cap.** Can the callback cap be raised to cover a launch, or should auto-launch be removed?
+4. **Floor multiplier.** The factory reads the vault factory's multiplier first and falls back to the launcher factory's, then to 1x. Is that the order the Portal applies at launch for every setting?
+
+## Differences between chains
+
+| | BSC testnet (97) | BNB Chain (56) |
+|---|---|---|
+| Portal | Same address on both. Reported `v1.3.0` on testnet and `v1.2.0` on BNB Chain when this was written | |
+| Guardian | `0x00004d58…0000` | `0x9e27098d…8a4b` |
+| Trigger Service | [`TugTestnet.sol`](../script/TugTestnet.sol) | [`TugMainnet.sol`](../script/TugMainnet.sol) |
+| Disabled launcher factory | The Portal still creates and launches | The Portal rejects creation with `LauncherFactoryNotEnabled` |
+| Creation floor at 1x | $1,500 of BNB for a 50% pool share, read live | Same values when this was written |
+
+The contracts read the Portal, Guardian and docks through `LaunchVaultAddresses`, which switches on `block.chainid`. The token implementation and Trigger Service are constructor arguments.
+
+## Deployment
+
+- BSC testnet addresses are in [`deployments/97.json`](../deployments/97.json). The source is verified.
+- Nothing is deployed on BNB Chain yet. The deploy script is testnet-only today.
+- Deployment order: vault factory, launcher implementation, launcher beacon owned by the predicted launcher factory address, launcher factory, then `setLauncherFactory`. [`Deploy.s.sol`](../script/Deploy.s.sol)
+
+## Where each behaviour is tested
+
+| Area | Tests |
+|---|---|
+| Creation, salt, encoding | `test_CreationRegistersGameAndLocksSalt`, `test_WrongSaltFeeAndNonCanonicalEncodingRevert`, `test_MaxBonusShareBpsBoundaries` |
+| Captains and cancel | `test_CaptainDepositsAreNamedOnceAndAtLeastTheMinimum`, `test_ExpiredAcceptWindowWithZeroDepositsCanCancel`, `test_ExpiredAcceptWindowWithOneDepositCanCancelAndRefund` |
+| Buy-in | `test_TeamLockAndWalletCapIncludeCaptainDeposit`, `test_EarlyContributionHasMorePullThanEqualLateContribution`, `test_OvertimeCountsTiesAndSwapsWithFiveExtensionsTotal` |
+| Floor | `test_FactoryFloorParityForSixMultiplierCases`, the five `test_Unavailable…` tests, `test_ZeroFloorIsAvailableButZeroMinRaiseIsRejected` |
+| Launch and refund | `test_SecondLaunchRevertsAndUsesOnlyTheRaise`, `test_RefundOpensAtDeadlineWhenMinimumMissed`, `test_GraceCutoffRefundsEvenWhenMinimumMetAndPortalReverts`, `test_RefundRejectsReentrancyAndPaysOnce` |
+| Token claims and vesting | `test_AllocationClaimsMatchReserveWithinOneTokenAndCapBlowout`, `test_CaptainAllocationsVestLinearlyAndNothingVestsAtLaunch` |
+| Auto-launch | The five `test_Trigger…` tests, `test_StaleTriggerRequestDoesNothing`, both `test_WithdrawTriggerBudget…` tests |
+| Vault | `test_MeasureSameTransactionStakeAgainstHeldStake`, `test_FullJourneyTradesTaxAndPaysStakersAndCaptains`, `test_EmptyTeamsCarryOrRedirectRevenueAndDoNotPayCaptainsTwice`, `test_UnequalTeamStakeKeepsTheFixedRopeSplit`, `test_StakerThatCannotReceiveBnbCanWithdrawAllTokens`, `test_ZeroValuePingDoesNotRecognizePriorPayoutsAsRevenue` |
+| Factory pairing and upgrades | `test_VaultFactoryRefusesLauncherFromAnotherFactory`, `test_VaultFactoryPairingAndUpgradeAreRestricted` |
+| Math | `test/unit/TugMath.t.sol`, including four fuzz tests on conservation and over-allocation |
