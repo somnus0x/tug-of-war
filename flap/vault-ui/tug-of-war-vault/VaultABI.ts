@@ -11,8 +11,12 @@ export const vaultAbi = parseAbi([
   "function getVault() view returns (VaultView vaultView)",
   "function getStaker(address staker) view returns (StakerView stakerView)",
   "function getCaptain(address captain) view returns (CaptainView captainView)",
+  "function playerStakeOf(address player) view returns (uint256)",
+  "function playerTeamStake(uint8 team) view returns (uint256)",
+  "function teamCarry(uint8 team) view returns (uint256)",
   "function stake(uint256 amount, uint8 team)",
   "function unstake(uint256 amount)",
   "function claimRewards()",
+  "function sync()",
   "function claimCaptain()",
 ]);

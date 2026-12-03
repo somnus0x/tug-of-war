@@ -9,7 +9,7 @@ type Wallet = Readonly<{
   connect(): void;
   switchChain(): Promise<void>;
 }>;
-type Action = "depositCaptain" | "cancel" | "launch" | "refund" | "claim" | "claimCaptain";
+type Action = "depositCaptain" | "cancel" | "launch" | "refund" | "withdrawTriggerBudget" | "claim" | "claimCaptain";
 type Submission = { status: "success" | "pending" | "reverted" | "unverified"; hash: string; launcherAddress?: string };
 type AbiParameter = { name: string; type: string; components?: readonly AbiParameter[] };
 type Host = Readonly<{
@@ -26,9 +26,11 @@ type Host = Readonly<{
 }>;
 type Snapshot = Readonly<{
   phase?: string | null; raised?: string | null; minRaise?: string | null; deadline?: string | null;
-  ropeBps?: string | null; finalBlueShareBps?: string | null; launched?: boolean | null;
-  token?: string | null; vault?: string | null; captainBlue?: string | null; captainRed?: string | null;
-  contribution?: string | null; teamOf?: string | null; pullOf?: string | null;
+  ropeBps?: string | null; finalBlueShareBps?: string | null;
+  token?: string | null; captainBlue?: string | null; captainRed?: string | null;
+  contribution?: string | null; triggerFeeRefundable?: string | null;
+  captainTriggerFee?: string | null; captainDepositCap?: string | null;
+  playerUnlockBps?: string | null; playerVestDuration?: string | null; nextOvertimeExtension?: string | null;
 }>;
 type ConfigProps = { context: Readonly<{ identity: Identity; locale: string; previewOnly?: boolean }>; messages: Messages; host?: Host };
 type DetailProps = {
@@ -44,11 +46,16 @@ const FACTORY = "0xbfc1cccb2d6a611219d387ec9a67a9dcf10c5431";
 const VAULT_FACTORY = "0xe01A0596892b0b173dc92f3823D48132D1E8B665";
 const APP_SLUG = "tug-of-war";
 const WEI = 10n ** 18n;
-// The factory's limits(): minRaiseFloor and the duration range in seconds.
 const MIN_RAISE_FLOOR = 2142857142857142858n;
 const MIN_DURATION = 60;
 const MAX_DURATION = 604800;
-// The factory's defaultConfig() for the fields this form does not ask for.
+const DAY = 86400;
+const MAX_UNLOCK_PCT = 30;
+const MIN_VEST_DAYS = 1;
+const MAX_VEST_DAYS = 30;
+const MAX_WALLET_CAP = 10n * WEI;
+const MIN_CAPTAIN_DEPOSIT = WEI / 100n;
+const MAX_CAPTAIN_DEPOSIT = WEI / 10n;
 const DEFAULTS = { maxBonusShareBps: 7000, acceptWindow: 3600n, captainAllocBps: 200, captainVestDuration: 2592000n, captainShareBps: 2000 };
 const PHASE = { awaitingCaptains: "0", buyIn: "1", awaitingLaunch: "2", refunding: "3", launched: "4", cancelled: "5" } as const;
 
@@ -70,6 +77,8 @@ const configParameters: readonly AbiParameter[] = [
     { name: "captainAllocBps", type: "uint16" },
     { name: "captainVestDuration", type: "uint64" },
     { name: "captainShareBps", type: "uint16" },
+    { name: "playerUnlockBps", type: "uint16" },
+    { name: "playerVestDuration", type: "uint64" },
   ] },
 ];
 
@@ -110,6 +119,10 @@ function errorText(cause: unknown, m: Messages, fallback: string) {
   return Object.hasOwn(known, cause.message) ? known[cause.message] : fallback;
 }
 const ours = (identity: Identity) => identity.chainId === CHAIN_ID && identity.factoryAddress.toLowerCase() === FACTORY;
+function vestingText(m: Messages, unlockBps: bigint | null, vestSeconds: bigint | null, fallback = m.vestingUnknown) {
+  if (unlockBps === null || vestSeconds === null || unlockBps > 10000n || vestSeconds === 0n) return fallback;
+  return m.vestingLine.replace("{u}", String(Number(unlockBps) / 100)).replace("{d}", String(Math.round(Number(vestSeconds) / (DAY / 100)) / 100));
+}
 
 // ---------- shared UI ----------
 
@@ -244,15 +257,15 @@ function Receipt({ receipt, m }: { receipt: Submission | null; m: Messages }) {
   );
 }
 
-// Plain-language rules, from TugLauncher constants and the default game config this launcher creates with.
-// The launcher host reads single values only, so the per-game config struct is not readable here; rulesDefaults says so.
-const RULE_KEYS = ["rulesRaise", "rulesMeta", "rulesSplit", "rulesClaim", "rulesRope", "rulesPull", "rulesRefund", "rulesTax", "rulesCaptains", "rulesUpgrade", "rulesDefaults"] as const;
-function Rules({ m, open = false }: { m: Messages; open?: boolean }) {
+const RULE_KEYS = ["rulesRaise", "rulesMeta", "rulesSplit", "rulesRope", "rulesPull", "rulesRefund", "rulesTax", "rulesCaptains", "rulesTrigger", "rulesUpgrade"] as const;
+function Rules({ m, vesting, open = false }: { m: Messages; vesting: string; open?: boolean }) {
   return (
     <details open={open} style={{ borderTop: `2px solid ${C.line}`, paddingTop: 10 }}>
       <summary style={{ cursor: "pointer", fontWeight: 700 }}>{m.rulesTitle}</summary>
       <ul style={{ margin: "10px 0 0", paddingLeft: 18, display: "grid", gap: 6, fontSize: 13, color: C.soft }}>
-        {RULE_KEYS.map(key => <li key={key}>{m[key]}</li>)}
+        {RULE_KEYS.slice(0, 3).map(key => <li key={key}>{m[key]}</li>)}
+        <li>{vesting}</li>
+        {RULE_KEYS.slice(3).map(key => <li key={key}>{m[key]}</li>)}
       </ul>
     </details>
   );
@@ -260,21 +273,30 @@ function Rules({ m, open = false }: { m: Messages; open?: boolean }) {
 
 // ---------- create ----------
 
-const blankForm = { name: "", symbol: "", captainBlue: "", captainRed: "", minutes: "60", minRaise: "2.15", walletCap: "1", captainMin: "0.1" };
+const blankForm = { name: "", symbol: "", captainBlue: "", captainRed: "", minutes: "60", minRaise: "2.15", walletCap: "1", captainMin: "0.1", unlockPct: "20", vestDays: "7" };
 type Form = typeof blankForm;
+
+const unlockOf = (text: string) => (/^(0|[1-9][0-9]?)$/.test(text) && Number(text) <= MAX_UNLOCK_PCT ? Number(text) : null);
+const vestDaysOf = (text: string) => (/^[1-9][0-9]?$/.test(text) && Number(text) >= MIN_VEST_DAYS && Number(text) <= MAX_VEST_DAYS ? Number(text) : null);
+const walletCapOk = (value: bigint | null) => value !== null && value > 0n && value <= MAX_WALLET_CAP;
+const captainMinOk = (value: bigint | null) => value !== null && value >= MIN_CAPTAIN_DEPOSIT && value <= MAX_CAPTAIN_DEPOSIT;
 
 function reviewForm(form: Form) {
   const name = form.name.trim(), symbol = form.symbol.trim().toUpperCase();
   const minutes = /^[1-9][0-9]{0,4}$/.test(form.minutes) ? Number(form.minutes) : null;
   const minRaise = parseBnb(form.minRaise), walletCap = parseBnb(form.walletCap), captainMin = parseBnb(form.captainMin);
+  const unlock = unlockOf(form.unlockPct), vestDays = vestDaysOf(form.vestDays);
   const blue = form.captainBlue.trim(), red = form.captainRed.trim();
   if (!name || name.length > 32 || !/^[A-Z0-9]{1,10}$/.test(symbol)) return null;
   if (!addressPattern.test(blue) || !addressPattern.test(red) || same(blue, red)) return null;
   if (minutes === null || minutes * 60 < MIN_DURATION || minutes * 60 > MAX_DURATION) return null;
-  if (minRaise === null || minRaise < MIN_RAISE_FLOOR || walletCap === null || walletCap === 0n || captainMin === null || captainMin === 0n) return null;
-  // The factory rejects a captain deposit above the per-wallet cap (CaptainDepositExceedsWalletCap).
+  if (minRaise === null || minRaise < MIN_RAISE_FLOOR || walletCap === null || !walletCapOk(walletCap) || captainMin === null || !captainMinOk(captainMin)) return null;
   if (captainMin > walletCap) return null;
-  return { name, symbol, captainBlue: blue, captainRed: red, duration: BigInt(minutes * 60), minRaise, walletCap, captainMin };
+  if (unlock === null || vestDays === null) return null;
+  return {
+    name, symbol, captainBlue: blue, captainRed: red, duration: BigInt(minutes * 60), minRaise, walletCap, captainMin,
+    unlockBps: BigInt(unlock * 100), vestDuration: BigInt(vestDays * DAY),
+  };
 }
 type Draft = NonNullable<ReturnType<typeof reviewForm>>;
 
@@ -304,6 +326,12 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
   const captainsSame = form.captainBlue !== "" && same(form.captainBlue.trim(), form.captainRed.trim());
   const capWallet = parseBnb(form.walletCap), capCaptain = parseBnb(form.captainMin);
   const captainOverCap = capWallet !== null && capCaptain !== null && capCaptain > capWallet;
+  const walletCapBad = form.walletCap !== "" && !walletCapOk(capWallet);
+  const captainMinBad = form.captainMin !== "" && !captainMinOk(capCaptain);
+  const unlockBad = form.unlockPct !== "" && unlockOf(form.unlockPct) === null;
+  const vestBad = form.vestDays !== "" && vestDaysOf(form.vestDays) === null;
+  const formUnlock = unlockOf(form.unlockPct), formVestDays = vestDaysOf(form.vestDays);
+  const formVesting = vestingText(m, formUnlock === null ? null : BigInt(formUnlock * 100), formVestDays === null ? null : BigInt(formVestDays * DAY), m.vestingChoose);
 
   const update = (key: keyof Form) => (value: string) => {
     setForm(current => ({ ...current, [key]: value }));
@@ -349,6 +377,7 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
         captainBlue: v.captainBlue, captainRed: v.captainRed, vaultFactory: VAULT_FACTORY,
         maxBonusShareBps: DEFAULTS.maxBonusShareBps, captainMinDeposit: v.captainMin, acceptWindow: DEFAULTS.acceptWindow,
         captainAllocBps: DEFAULTS.captainAllocBps, captainVestDuration: DEFAULTS.captainVestDuration, captainShareBps: DEFAULTS.captainShareBps,
+        playerUnlockBps: Number(v.unlockBps), playerVestDuration: v.vestDuration,
       }]);
       if (!configuration) { setError(m.prepareError); return; }
       setPrepared({ configuration, account, valueWei: fee });
@@ -365,7 +394,7 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
       const submitted = await host?.submit?.({ kind: "create", configuration: prepared.configuration, valueWei: prepared.valueWei });
       if (submitted) setResult({ account, receipt: submitted });
     } catch (cause) {
-      setError(errorText(cause, m, m.submitError));
+      setError(cause instanceof Error && cause.message === "simulationFailed" ? m.createRejected : errorText(cause, m, m.submitError));
     } finally {
       setPrepared(null);
     }
@@ -396,8 +425,10 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
           <div style={{ display: "grid", gap: 14, gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 180px), 1fr))" }}>
             <Field label={m.clockMinutes} hint={clockBad ? m.clockRange : m.clockHint} bad={clockBad}><input value={form.minutes} inputMode="numeric" style={input} onChange={e => update("minutes")(e.target.value)} /></Field>
             <Field label={m.minRaise} hint={raiseLow ? m.minRaiseLow : m.minRaiseHint} bad={raiseLow}><input value={form.minRaise} inputMode="decimal" style={input} onChange={e => update("minRaise")(e.target.value)} /></Field>
-            <Field label={m.walletCap}><input value={form.walletCap} inputMode="decimal" style={input} onChange={e => update("walletCap")(e.target.value)} /></Field>
-            <Field label={m.captainMin} hint={captainOverCap ? m.captainOverCap : undefined} bad={captainOverCap}><input value={form.captainMin} inputMode="decimal" style={input} onChange={e => update("captainMin")(e.target.value)} /></Field>
+            <Field label={m.walletCap} hint={m.walletCapRange} bad={walletCapBad}><input value={form.walletCap} inputMode="decimal" style={input} onChange={e => update("walletCap")(e.target.value)} /></Field>
+            <Field label={m.captainMin} hint={captainOverCap ? m.captainOverCap : m.captainMinRange} bad={captainOverCap || captainMinBad}><input value={form.captainMin} inputMode="decimal" style={input} onChange={e => update("captainMin")(e.target.value)} /></Field>
+            <Field label={m.unlockPct} hint={m.unlockRange} bad={unlockBad}><input value={form.unlockPct} inputMode="numeric" style={input} onChange={e => update("unlockPct")(e.target.value)} /></Field>
+            <Field label={m.vestDays} hint={m.vestRange} bad={vestBad}><input value={form.vestDays} inputMode="numeric" style={input} onChange={e => update("vestDays")(e.target.value)} /></Field>
           </div>
         </fieldset>
 
@@ -407,11 +438,12 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
             <Datum label={m.coin}>{v ? `${v.name} (${v.symbol})` : form.name.trim() || "—"}</Datum>
             <Datum label={m.crews}><span style={{ color: C.blue }}>{v ? short(v.captainBlue) : "—"}</span> vs <span style={{ color: C.red }}>{v ? short(v.captainRed) : "—"}</span></Datum>
             {v && <Datum label={m.rules}>{m.rulesLine.replace("{min}", String(Number(v.duration) / 60)).replace("{raise}", decimal(v.minRaise)).replace("{cap}", decimal(v.walletCap))}</Datum>}
+            {v && <Datum label={m.vesting}>{formVesting}</Datum>}
             {v && canTransact && <Datum label={m.creationFee}>{bnb(units(review?.fee), "—")}</Datum>}
             <Datum label={m.tokenEnds}>…7777</Datum>
             {v && <Datum label={m.fixedRules}>{m.fixedRulesLine}</Datum>}
           </dl>
-          <Rules m={m} open={!!review} />
+          <Rules m={m} open={!!review} vesting={formVesting} />
           <p role="status" style={{ ...muted, color: C.cream, borderTop: `2px solid ${C.line}`, paddingTop: 10 }}>
             {stage ?? (review ? canTransact ? (sameWallet ? m.confirmReady : m.prepareHelp) : m.reviewOnly : draft ? m.draftReady : m.draftIncomplete)}
           </p>
@@ -453,9 +485,11 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
 
   const phase = s?.phase ?? null;
   const raised = units(s?.raised), minRaise = units(s?.minRaise), deadline = units(s?.deadline);
-  const launched = s?.launched === true || phase === PHASE.launched;
+  const launched = phase === PHASE.launched;
   const ropeRaw = units(launched ? s?.finalBlueShareBps : s?.ropeBps);
-  const mine = units(s?.contribution), pull = units(s?.pullOf), team = s?.teamOf ?? null;
+  const mine = units(s?.contribution), triggerRefund = units(s?.triggerFeeRefundable);
+  const triggerFee = units(s?.captainTriggerFee), depositCap = units(s?.captainDepositCap), overtime = units(s?.nextOvertimeExtension);
+  const vesting = vestingText(m, units(s?.playerUnlockBps), units(s?.playerVestDuration));
   const token = s?.token && addressPattern.test(s.token) ? s.token : null;
   const account = host?.wallet?.account?.toLowerCase() ?? null;
   const wrongChain = host?.wallet?.chainId !== identity.chainId;
@@ -464,7 +498,9 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
   const receipt = shown(current?.receipt ?? null, host?.wallet?.pendingHash);
   const waiting = recovering(receipt);
   const captainTeam = same(account, s?.captainBlue) ? "1" : same(account, s?.captainRed) ? "2" : null;
-  const depositWei = parseBnb(amount);
+  const principal = parseBnb(amount);
+  const overCap = principal !== null && depositCap !== null && principal > depositCap;
+  const depositWei = principal !== null && principal > 0n && triggerFee !== null && !overCap ? principal + triggerFee : null;
   // Time left as of this render. The host refreshes the snapshot, which re-renders this.
   const left = deadline !== null ? Number(deadline) - Math.floor(Date.now() / 1000) : null;
   const clock = phase === PHASE.buyIn && left !== null && left > 0
@@ -475,20 +511,22 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
 
   // Which no-argument actions make sense right now. The host simulates each call before sending.
   const available: Record<Action, boolean> = {
-    depositCaptain: phase === PHASE.awaitingCaptains && !!captainTeam && mine === 0n && depositWei !== null && depositWei > 0n,
+    depositCaptain: phase === PHASE.awaitingCaptains && !!captainTeam && mine === 0n && depositWei !== null,
     cancel: phase === PHASE.awaitingCaptains,
     launch: phase === PHASE.awaitingLaunch,
-    refund: phase === PHASE.refunding && mine !== null && mine > 0n,
+    refund: (phase === PHASE.refunding || phase === PHASE.cancelled) && mine !== null && mine > 0n,
+    withdrawTriggerBudget: triggerRefund !== null && triggerRefund > 0n,
     claim: launched && mine !== null && mine > 0n,
     claimCaptain: launched && !!captainTeam,
   };
   const labels: Record<Action, string> = {
-    depositCaptain: m.depositCaptain, cancel: m.cancel, launch: m.launch,
-    refund: m.refund, claim: m.claim, claimCaptain: m.claimCaptain,
+    depositCaptain: m.depositCaptain, cancel: m.cancel, launch: m.launch, refund: m.refund,
+    withdrawTriggerBudget: m.withdrawTriggerBudget, claim: m.claim, claimCaptain: m.claimCaptain,
   };
-  const ready = (action: Action) => available[action] && !(receipt?.status === "success" && current?.action === action);
+  const repeatable = (action: Action) => action === "claim" || action === "claimCaptain";
+  const ready = (action: Action) => available[action] && (repeatable(action) || !(receipt?.status === "success" && current?.action === action));
   const valueFor = (action: Action) => (action === "depositCaptain" ? depositWei?.toString() : undefined);
-  const order: Action[] = ["depositCaptain", "launch", "refund", "claim", "claimCaptain", "cancel"];
+  const order: Action[] = ["depositCaptain", "launch", "refund", "withdrawTriggerBudget", "claim", "claimCaptain", "cancel"];
   const stale = !!review && (!ready(review.action) || review.account !== account || wrongChain || review.valueWei !== valueFor(review.action));
 
   function start(action: Action) {
@@ -554,13 +592,15 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
               </div>
               {progress !== null && <p style={muted}>{m.raisedOf.replace("{min}", bnb(minRaise, "—"))} · {progress.toFixed(1)}%</p>}
               {ropeRaw !== null ? <Rope blueBps={Number(ropeRaw)} label={launched ? m.finalRope : m.liveRope} live={phase === PHASE.buyIn} /> : <p style={muted}>{m.ropeUnavailable}</p>}
+              {phase === PHASE.buyIn && overtime !== null && <p style={muted}>{overtime > 0n ? m.overtimeNext.replace("{s}", overtime.toString()) : m.overtimeDone}</p>}
+              {(phase === PHASE.buyIn || phase === PHASE.awaitingLaunch) && <p style={muted}>{m.autoLaunchNote}</p>}
               {!s && <p role="status" style={muted}>{m.noData}</p>}
             </div>
 
-            {appPath && host?.redirect && !launched && phase !== PHASE.cancelled && (
+            {appPath && host?.redirect && phase !== PHASE.cancelled && (
               <div style={{ ...panel, borderColor: C.lime }}>
-                <strong>{phase === PHASE.buyIn ? m.pullTitle : m.appTitle}</strong>
-                <p style={muted}>{phase === PHASE.buyIn ? m.pullBody : m.appBody}</p>
+                <strong>{launched ? m.coinsTitle : phase === PHASE.buyIn ? m.pullTitle : m.appTitle}</strong>
+                <p style={muted}>{launched ? m.coinsBody : phase === PHASE.buyIn ? m.pullBody : m.appBody}</p>
                 <div><button type="button" style={button()} onClick={() => go(appPath)}>{phase === PHASE.buyIn ? m.pullButton : m.openApp}</button></div>
                 {navFailed && <p role="status" style={muted}>{m.navFailed}</p>}
               </div>
@@ -570,20 +610,31 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
               <div style={panel} aria-label={m.yourGame}>
                 <strong>{m.yourGame}</strong>
                 {account && mine !== null && mine > 0n && (
-                  <p style={muted}>{m.yourPosition.replace("{team}", team === "1" ? m.blue : team === "2" ? m.red : "—").replace("{v}", bnb(mine, "—")).replace("{pull}", pull === null ? "—" : decimal(pull, 3))}</p>
+                  <p style={muted}>{m.yourPosition.replace("{v}", bnb(mine, "—"))}</p>
                 )}
                 {captainTeam && <p style={{ ...muted, color: captainTeam === "1" ? C.blue : C.red }}>{captainTeam === "1" ? m.youBlueCaptain : m.youRedCaptain}</p>}
                 {phase === PHASE.awaitingCaptains && captainTeam && mine === 0n && (
-                  <Field label={m.depositAmount} hint={m.depositHint}>
-                    <input value={amount} inputMode="decimal" disabled={busy || waiting} style={input} onChange={e => { setAmount(e.target.value); setReview(null); }} />
-                  </Field>
+                  <>
+                    <Field label={m.depositAmount} bad={overCap}
+                      hint={overCap ? m.principalOverCap.replace("{cap}", bnb(depositCap, "—")) : depositCap !== null ? m.depositHint.replace("{cap}", bnb(depositCap, "—")) : m.depositHintNoCap}>
+                      <input value={amount} inputMode="decimal" disabled={busy || waiting} style={input} onChange={e => { setAmount(e.target.value); setReview(null); }} />
+                    </Field>
+                    <p style={muted}>{triggerFee === null ? m.triggerFeeUnavailable
+                      : m.triggerFeeLine.replace("{fee}", bnb(triggerFee, "—")).replace("{total}", bnb(depositWei, "—"))}</p>
+                  </>
                 )}
                 {phase === PHASE.awaitingCaptains && <p style={muted}>{m.cancelHint}</p>}
+                {triggerRefund !== null && triggerRefund > 0n && <p style={muted}>{m.triggerRefundLine.replace("{v}", bnb(triggerRefund, "—"))}</p>}
+                {launched && ((mine !== null && mine > 0n) || captainTeam) && <p style={muted}>{vesting}</p>}
+                {launched && captainTeam && <p style={muted}>{m.captainClaimNote}</p>}
 
                 {review ? (
                   <div style={{ border: `3px solid ${C.line}`, padding: 12, display: "grid", gap: 10 }}>
                     <strong>{labels[review.action]}</strong>
                     {review.valueWei && <p style={{ margin: 0 }}>{bnb(units(review.valueWei), "—")}</p>}
+                    {review.action === "depositCaptain" && principal !== null && triggerFee !== null && (
+                      <p style={muted}>{m.depositBreakdown.replace("{p}", bnb(principal, "—")).replace("{fee}", bnb(triggerFee, "—"))}</p>
+                    )}
                     <p style={muted}>{stale ? m.reviewChanged : m.confirmReady}</p>
                     <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                       <button type="button" disabled={busy || stale} style={button("lime", busy || stale)} onClick={() => void confirm()}>{busy ? m.working : m.confirm}</button>
@@ -618,14 +669,13 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
               </div>
             )}
 
-            <Rules m={m} />
+            <Rules m={m} vesting={vesting} />
 
             <details style={{ borderTop: `2px solid ${C.line}`, paddingTop: 10 }}>
               <summary style={{ cursor: "pointer", fontWeight: 700 }}>{m.contracts}</summary>
               <dl style={{ margin: "10px 0 0", display: "grid", gap: 10 }}>
                 <Datum label={m.game}>{launcherAddress}</Datum>
                 {token && <Datum label={m.token}>{token}</Datum>}
-                {s?.vault && addressPattern.test(s.vault) && <Datum label={m.vault}>{s.vault}</Datum>}
                 {s?.captainBlue && <Datum label={m.blueCaptain}>{s.captainBlue}</Datum>}
                 {s?.captainRed && <Datum label={m.redCaptain}>{s.captainRed}</Datum>}
                 <Datum label={m.factory}>{identity.factoryAddress}</Datum>
