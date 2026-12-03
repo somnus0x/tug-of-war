@@ -37,16 +37,16 @@ The unit tests need no RPC. The fork tests skip unless an RPC is set.
 
 | Suite | Tests | Needs |
 |---|---:|---|
-| `test/unit` | 27 | Nothing |
+| `test/unit` and the deploy script's chain guard | 28 | Nothing |
 | `test/fork` on BSC testnet | 51 | `BSC_TESTNET_RPC_URL` |
-| `test/fork` on BNB Chain | 50 | `TUG_FORK_CHAIN=bsc` and `BSC_RPC_URL` |
+| `test/fork` on BNB Chain | 51 | `TUG_FORK_CHAIN=bsc` and `BSC_RPC_URL` |
 
 ```sh
 BSC_TESTNET_RPC_URL=<testnet rpc> forge test
-TUG_FORK_CHAIN=bsc BSC_RPC_URL=<mainnet rpc> forge test --no-match-path 'test/fork/Scripts*'
+TUG_FORK_CHAIN=bsc BSC_RPC_URL=<mainnet rpc> forge test
 ```
 
-Every fork test deploys fresh factories against the live Portal on the fork. The BNB Chain run is the same suite with the mainnet Trigger Service and router. `Scripts.fork.t.sol` exercises the testnet deploy scripts and only runs on testnet.
+The fork suites deploy fresh factories against the live Portal on a fork. The BNB Chain suite uses the mainnet Trigger Service and router. `Scripts.fork.t.sol` simulates deployment on each chain when its RPC is set and runs the game demo on testnet. Setting both RPCs adds the other chain's script test to the selected suite, for 80 tests total.
 
 ## How it works
 
@@ -174,7 +174,7 @@ The contracts read the Portal, Guardian and docks through `LaunchVaultAddresses`
 ## Deployment
 
 - The prior verified BSC testnet addresses are in [`deployments/97.json`](../deployments/97.json). The candidate requires a new deployment.
-- Nothing is deployed on BNB Chain yet. The deploy script is testnet-only today.
+- `Deploy.s.sol` selects chain 97 or 56 from the RPC. With `--broadcast`, it writes the simulated addresses to `deployments/<chainId>.json`. Confirm them against transaction receipts. Dry runs preserve existing deployment records. BNB Chain deployment is pending.
 - Deployment order: vault factory, launcher implementation, launcher beacon owned by the predicted launcher factory address, launcher factory, then `setLauncherFactory`. [`Deploy.s.sol`](../script/Deploy.s.sol)
 
 ## Where each behaviour is tested

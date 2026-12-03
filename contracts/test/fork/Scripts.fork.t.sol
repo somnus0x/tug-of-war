@@ -13,14 +13,18 @@ import {CreateGame} from "../../script/CreateGame.s.sol";
 import {DemoGame} from "../../script/DemoGame.s.sol";
 import {Deploy} from "../../script/Deploy.s.sol";
 import {MineSalt} from "../../script/MineSalt.s.sol";
+import {TugMainnet} from "../../script/TugMainnet.sol";
+import {TugScript} from "../../script/TugScript.sol";
 import {TugTestnet} from "../../script/TugTestnet.sol";
 import {IPortalProxyAdmin} from "./TugBase.sol";
 
-string constant FORK_DEPLOYMENT_PATH = "./deployments/97-fork-test.json";
-
 contract ForkDeploy is Deploy {
-    function _deploymentPath() internal pure override returns (string memory) {
-        return FORK_DEPLOYMENT_PATH;
+    function deploymentPath() external view returns (string memory) {
+        return _deploymentPath();
+    }
+
+    function _deploymentPath() internal view override returns (string memory) {
+        return string.concat("./deployments/", vm.toString(block.chainid), "-fork-test.json");
     }
 }
 
@@ -40,6 +44,31 @@ contract ScriptsForkTest is Test {
     address[6] private participants;
     address private trader;
 
+    function test_DeployRejectsUnsupportedChain() public {
+        vm.chainId(1);
+        ForkDeploy deploy = _deployScript();
+        vm.expectRevert(abi.encodeWithSelector(TugScript.WrongChain.selector, 1));
+        deploy.run();
+    }
+
+    function test_RunDeployScriptOnBnbChain() public {
+        if (bytes(vm.envOr("BSC_RPC_URL", string(""))).length == 0) {
+            vm.skip(true);
+            return;
+        }
+        vm.createSelectFork("bsc");
+        assertEq(block.chainid, TugMainnet.CHAIN_ID);
+        // The deploy must fail if it selects the other chain's Trigger Service.
+        vm.etch(TugTestnet.TRIGGER_SERVICE, hex"");
+
+        address deployer = _fund("DEPLOYER_PRIVATE_KEY", 1, 1 ether);
+        ForkDeploy deploy = _deployScript();
+        deployed = deploy.run();
+        assertEq(deployed.launcherFactory.tokenImplementation(), TugMainnet.TOKEN_IMPLEMENTATION);
+        assertEq(deploy.deploymentPath(), "./deployments/56-fork-test.json");
+        _assertAndRemoveDeploymentFile(deployer, deploy.deploymentPath());
+    }
+
     function test_RunDeployAndDemoScriptsOnBscTestnet() public {
         if (bytes(vm.envOr("BSC_TESTNET_RPC_URL", string(""))).length == 0) {
             vm.skip(true);
@@ -47,6 +76,7 @@ contract ScriptsForkTest is Test {
         }
         vm.createSelectFork("bsc_testnet");
         assertEq(block.chainid, TugTestnet.CHAIN_ID);
+        vm.etch(TugMainnet.TRIGGER_SERVICE, hex"");
         emit log_named_uint("BSC testnet fork block", block.number);
 
         address deployer = _fund("DEPLOYER_PRIVATE_KEY", 1, 1 ether);
@@ -60,18 +90,17 @@ contract ScriptsForkTest is Test {
         trader = _fund("TRADER_PRIVATE_KEY", 9, 0.15 ether);
 
         // Execute the Solidity script entrypoints without subjecting the script containers to the EIP-170 size limit.
-        ForkDeploy deploy = ForkDeploy(address(0xD001));
+        ForkDeploy deploy = _deployScript();
         createGame = CreateGame(address(0xD002));
         demo = DemoGame(address(0xD003));
-        vm.etch(address(deploy), vm.getDeployedCode("Scripts.fork.t.sol:ForkDeploy"));
         vm.etch(address(createGame), vm.getDeployedCode("CreateGame.s.sol:CreateGame"));
         vm.etch(address(demo), vm.getDeployedCode("DemoGame.s.sol:DemoGame"));
-        vm.allowCheatcodes(address(deploy));
         vm.allowCheatcodes(address(createGame));
         vm.allowCheatcodes(address(demo));
 
         deployed = abi.decode(_run("Deploy.run", address(deploy), abi.encodeCall(Deploy.run, ())), (Deploy.Deployment));
-        _assertAndRemoveDeploymentFile(deployer);
+        assertEq(deploy.deploymentPath(), "./deployments/97-fork-test.json");
+        _assertAndRemoveDeploymentFile(deployer, deploy.deploymentPath());
         _openFactories();
         vm.setEnv("TUG_LAUNCHER_FACTORY", vm.toString(address(deployed.launcherFactory)));
 
@@ -258,10 +287,16 @@ contract ScriptsForkTest is Test {
         vm.stopPrank();
     }
 
-    function _assertAndRemoveDeploymentFile(address deployer) private {
-        string memory json = vm.readFile(FORK_DEPLOYMENT_PATH);
-        vm.removeFile(FORK_DEPLOYMENT_PATH);
-        assertEq(vm.parseJsonUint(json, ".chainId"), TugTestnet.CHAIN_ID);
+    function _deployScript() private returns (ForkDeploy script) {
+        script = ForkDeploy(address(0xD001));
+        vm.etch(address(script), vm.getDeployedCode("Scripts.fork.t.sol:ForkDeploy"));
+        vm.allowCheatcodes(address(script));
+    }
+
+    function _assertAndRemoveDeploymentFile(address deployer, string memory path) private {
+        string memory json = vm.readFile(path);
+        vm.removeFile(path);
+        assertEq(vm.parseJsonUint(json, ".chainId"), block.chainid);
         assertEq(vm.parseJsonUint(json, ".blockNumber"), block.number);
         assertEq(vm.parseJsonAddress(json, ".deployer"), deployer);
         assertEq(vm.parseJsonAddress(json, ".launcherFactory"), address(deployed.launcherFactory));
