@@ -92,4 +92,15 @@ interface ITugLauncherFactory {
     /// @param captain Wallet to look up.
     /// @return games Recorded launcher addresses.
     function gamesOf(address captain) external view returns (address[] memory games);
+
+    /// @notice List up to 100 games that named a given captain, in creation order.
+    /// @param captain Wallet to look up.
+    /// @param offset Zero-based index of the first game in the page.
+    /// @param limit Maximum number of games to return, capped at 100.
+    /// @return games Page of launcher addresses. Empty when offset is out of range or limit is zero.
+    /// @return total Total number of games that named the captain.
+    function gamesOfPage(address captain, uint256 offset, uint256 limit)
+        external
+        view
+        returns (address[] memory games, uint256 total);
 }

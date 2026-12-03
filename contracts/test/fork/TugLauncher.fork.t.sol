@@ -77,6 +77,10 @@ contract TugLauncherForkTest is TugBase {
     function test_CreationRegistersGameAndLocksSalt() public {
         _setFactories(10_000, true, 10_000, true);
         TugConfig memory config = _config();
+        config.captainShareBps = 2_400;
+        config.captainAllocBps = 300;
+        config.maxBonusShareBps = 6_500;
+        config.captainVestDuration = 12 days;
         vm.expectCall(address(portal), saltFee, abi.encodeCall(IPortal.lockSalt, (config.salt, LAUNCH_KIND)), 1);
         TugLauncher launcher = _create(config);
 
@@ -90,9 +94,39 @@ contract TugLauncherForkTest is TugBase {
         assertEq(launcher.creator(), creator);
         assertEq(launcher.factory(), address(factory));
         assertEq(launcher.triggerService(), TRIGGER_SERVICE);
+        assertEq(launcher.captainShareBps(), config.captainShareBps);
+        assertEq(launcher.captainAllocBps(), config.captainAllocBps);
+        assertEq(launcher.maxBonusShareBps(), config.maxBonusShareBps);
+        assertEq(launcher.captainVestDuration(), config.captainVestDuration);
+        assertEq(launcher.walletCap(), config.walletCap);
+        assertEq(launcher.captainMinDeposit(), config.captainMinDeposit);
         assertEq(launcher.getGame().acceptDeadline, block.timestamp + config.acceptWindow);
         assertEq(address(launcher).balance, 0);
         assertLt(bytes(launcher.description()).length, 4_096);
+    }
+
+    function test_CaptainGamePagesPreserveCreationOrder() public {
+        _setFactories(10_000, true, 10_000, true);
+        TugLauncher first = _create(_config("First captain game"));
+        TugLauncher second = _create(_config("Second captain game"));
+
+        (address[] memory games, uint256 total) = factory.gamesOfPage(blue, 0, 1);
+        assertEq(total, 2);
+        assertEq(games.length, 1);
+        assertEq(games[0], address(first));
+
+        (games, total) = factory.gamesOfPage(blue, 1, type(uint256).max);
+        assertEq(total, 2);
+        assertEq(games.length, 1);
+        assertEq(games[0], address(second));
+
+        (games, total) = factory.gamesOfPage(blue, type(uint256).max, 1);
+        assertEq(total, 2);
+        assertEq(games.length, 0);
+
+        (games, total) = factory.gamesOfPage(blue, 0, 0);
+        assertEq(total, 2);
+        assertEq(games.length, 0);
     }
 
     function test_WrongSaltFeeAndNonCanonicalEncodingRevert() public {
