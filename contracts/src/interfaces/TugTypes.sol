@@ -73,6 +73,8 @@ struct BpsRange {
 /// @param captainAllocBps Captain token allocation as basis points of total supply.
 /// @param captainVestDuration Captain vesting period from launch, in seconds.
 /// @param captainShareBps Captains' share of vault revenue in basis points.
+/// @param playerUnlockBps Player allocation unlocked at launch, in basis points.
+/// @param playerVestDuration Player vesting duration in seconds from launch.
 struct TugConfig {
     string name;
     string symbol;
@@ -90,6 +92,8 @@ struct TugConfig {
     uint16 captainAllocBps;
     uint64 captainVestDuration;
     uint16 captainShareBps;
+    uint16 playerUnlockBps;
+    uint64 playerVestDuration;
 }
 
 /// @notice Data for the waiting, buy-in, and post-game screens.
@@ -158,6 +162,8 @@ struct GameView {
 /// @param claimable Base and bonus amount currently claimable, in token wei.
 /// @param refundable Amount currently refundable in BNB wei.
 /// @param remainingCap Remaining contribution headroom in BNB wei.
+/// @param vested Total unlocked player tokens, including amounts already claimed.
+/// @param vestEnd Unix timestamp when the player allocation finishes vesting.
 struct PlayerView {
     uint8 team;
     uint256 contribution;
@@ -168,6 +174,8 @@ struct PlayerView {
     uint256 claimable;
     uint256 refundable;
     uint256 remainingCap;
+    uint256 vested;
+    uint64 vestEnd;
 }
 
 /// @notice One captain's vested token allocation in the launcher.
@@ -209,6 +217,8 @@ struct CaptainAllocView {
 /// @param minOvertimeExtension Smallest overtime extension, in seconds.
 /// @param maxOvertimeDuration Maximum total seconds that overtime can add.
 /// @param launchGrace Number of seconds after the final deadline before an unlaunched game opens refunds.
+/// @param playerUnlockBps Player allocation unlocked at launch, in basis points.
+/// @param playerVestDuration Player vesting duration in seconds from launch.
 struct RulesView {
     uint16 buyTaxBps;
     uint16 sellTaxBps;
@@ -229,6 +239,8 @@ struct RulesView {
     uint64 minOvertimeExtension;
     uint64 maxOvertimeDuration;
     uint64 launchGrace;
+    uint16 playerUnlockBps;
+    uint64 playerVestDuration;
 }
 
 /// @notice Configuration limits and live creation floor for the factory's fixed pool and paired vault.
@@ -240,6 +252,8 @@ struct RulesView {
 /// @param captainShareBps Allowed captain share of vault revenue in basis points.
 /// @param minRaiseFloor Portal creation floor in BNB wei, rounded up. Read with creationFloorAvailable.
 /// @param creationFloorAvailable Whether the Portal floor could be read. True with zero is a valid zero floor.
+/// @param playerUnlockBps Allowed player unlock range in basis points.
+/// @param playerVestDuration Allowed player vesting duration in seconds.
 struct Limits {
     DurationRange duration;
     DurationRange acceptWindow;
@@ -249,15 +263,16 @@ struct Limits {
     BpsRange captainShareBps;
     uint256 minRaiseFloor;
     bool creationFloorAvailable;
+    BpsRange playerUnlockBps;
+    DurationRange playerVestDuration;
 }
 
 /// @notice Vault data for both teams.
 /// @param teamStaked Current team totals in token wei.
 /// @param rewardPer1000NewTokensPerBnb BNB wei earned by 1,000 newly credited tokens for 1 BNB of new
 ///        vault revenue. Evaluate each team as an independent join. Deduct the captain share, split the
-///        staker portion by the final rope, and redirect the other team's portion if it would still be
-///        empty. Multiply the resulting team portion by 1,000e18 and divide by the team's current stake
-///        plus 1,000e18, rounding down. This rate excludes previously carried revenue.
+///        staker portion by the final rope, then prorate that share by the new stake and the team's open stake.
+///        Only the portion released after player vesting earns for open stake. This rate excludes carried rewards.
 /// @param captainAccrued Total captain accrual by team in BNB wei, including the next sync.
 /// @param captainClaimed Previously claimed captain revenue by team in BNB wei.
 /// @param undistributed Staker revenue in BNB wei that would stay carried after the next sync.

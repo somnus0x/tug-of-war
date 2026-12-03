@@ -15,6 +15,7 @@ import {LauncherBase} from "src/flap/LauncherBase.sol";
 import {LauncherDescription, LauncherHelper} from "src/flap/LauncherHelper.sol";
 import {IPortalFloor} from "src/interfaces/IPortalFloor.sol";
 import {ITugLauncher} from "src/interfaces/ITugLauncher.sol";
+import {ITugVault} from "src/interfaces/ITugVault.sol";
 import {
     CaptainAllocView,
     GameView,
@@ -197,9 +198,12 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
     function claim() external nonReentrant {
         PlayerView memory player = getPlayer(msg.sender);
         _revertWith(_checkClaim(player.claimable));
-        _claimed[msg.sender] += player.claimable;
+        _claimed[msg.sender] = player.vested;
         _sendTokens(msg.sender, player.claimable);
-        emit Claimed(msg.sender, player.baseEntitlement, player.bonusEntitlement);
+        uint256 total = player.baseEntitlement + player.bonusEntitlement;
+        uint256 base = TugMath.baseShare(player.baseEntitlement, player.vested, total)
+            - TugMath.baseShare(player.baseEntitlement, player.claimed, total);
+        emit Claimed(msg.sender, base, player.claimable - base);
     }
 
     function claimCaptain() external nonReentrant {
@@ -297,7 +301,12 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
             if (info.team == Team.RED) {
                 info.bonusEntitlement = TugMath.playerBonus(redBonus, info.pull, _pullByTeam.red);
             }
-            info.claimable = info.baseEntitlement + info.bonusEntitlement - info.claimed;
+            (uint256 unlocked, uint256 vesting) =
+                TugMath.split(info.baseEntitlement + info.bonusEntitlement, _config.playerUnlockBps);
+            uint64 duration = _config.playerVestDuration;
+            info.vestEnd = _launchedAt + duration;
+            info.vested = unlocked + TugMath.vested(vesting, _launchedAt, duration, block.timestamp);
+            info.claimable = info.vested - info.claimed;
         } else if (_checkRefund(player) == bytes4(0)) {
             info.refundable = info.contribution;
         }
@@ -337,6 +346,8 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         rules.minOvertimeExtension = MIN_OVERTIME_EXTENSION;
         rules.maxOvertimeDuration = MAX_OVERTIME_DURATION;
         rules.launchGrace = LAUNCH_GRACE;
+        rules.playerUnlockBps = _config.playerUnlockBps;
+        rules.playerVestDuration = _config.playerVestDuration;
     }
 
     function captainShareBps() external view returns (uint16) {
@@ -366,6 +377,14 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
 
     function captainVestDuration() external view returns (uint64) {
         return _config.captainVestDuration;
+    }
+
+    function playerUnlockBps() external view returns (uint16) {
+        return _config.playerUnlockBps;
+    }
+
+    function playerVestDuration() external view returns (uint64) {
+        return _config.playerVestDuration;
     }
 
     function canDepositCaptain(address captain, uint256 amount) external view returns (bool ok, bytes4 reason) {
@@ -575,6 +594,13 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         launched = true;
         _triggerScheduled = false;
         _launchedAt = uint64(block.timestamp);
+        uint256 playerTotal = RESERVE - _captainAlloc.blue - _captainAlloc.red;
+        // Aggregate allocations bound the sum of rounded player entitlements without visiting each player.
+        uint256 blueBase = TugMath.baseShare(BASE_TOTAL, _raisedByTeam.blue, raised);
+        (uint256 blueBonus,) = TugMath.split(playerTotal - BASE_TOTAL, finalBlueShareBps);
+        uint256 blueAllocation = blueBase + blueBonus;
+        TeamPair memory allocations = TeamPair(blueAllocation, playerTotal - blueAllocation);
+        ITugVault(vault).initializePlayerPools(allocations, _launchedAt + _config.playerVestDuration);
         emit Launched(token, pool, vault, raised, finalBlueShareBps);
     }
 

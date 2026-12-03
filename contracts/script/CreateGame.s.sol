@@ -80,6 +80,18 @@ contract CreateGame is TugScript {
         config.captainRed = vm.envOr("CAPTAIN_RED", config.captainRed);
         config.walletCap = vm.envOr("WALLET_CAP", config.walletCap);
 
+        uint256 playerUnlockBps = vm.envOr("PLAYER_UNLOCK_BPS", uint256(config.playerUnlockBps));
+        uint256 playerVestDuration = vm.envOr("PLAYER_VEST_DURATION", uint256(config.playerVestDuration));
+        TugScriptErrors.check(
+            playerUnlockBps <= limits.playerUnlockBps.max, ITugLauncherFactory.PlayerUnlockOutOfRange.selector
+        );
+        TugScriptErrors.check(
+            playerVestDuration >= limits.playerVestDuration.min && playerVestDuration <= limits.playerVestDuration.max,
+            ITugLauncherFactory.PlayerVestDurationOutOfRange.selector
+        );
+        config.playerUnlockBps = uint16(playerUnlockBps);
+        config.playerVestDuration = uint64(playerVestDuration);
+
         uint256 bufferedFloor =
             FixedPointMathLib.fullMulDivUp(limits.minRaiseFloor, 105, 100 * FUNDING_STEP) * FUNDING_STEP;
         if (bufferedFloor == 0) bufferedFloor = FUNDING_STEP;

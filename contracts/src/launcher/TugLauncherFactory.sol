@@ -86,6 +86,8 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
         config.captainVestDuration = 30 days;
         config.captainShareBps = 2_000;
         config.captainMinDeposit = MIN_CAPTAIN_DEPOSIT;
+        config.playerUnlockBps = 2_000;
+        config.playerVestDuration = 7 days;
     }
 
     function validateConfig(TugConfig calldata config) external view returns (bool ok, bytes4 reason) {
@@ -134,7 +136,7 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
     function launcherDataSchema() external pure override returns (LauncherDataSchema memory schema) {
         schema.description =
             "Create a two-team tug of war. Early contributions have more pull. The final rope splits rewards.";
-        FieldDescriptor[] memory fields = new FieldDescriptor[](16);
+        FieldDescriptor[] memory fields = new FieldDescriptor[](18);
         fields[0] = FieldDescriptor("name", "string", "Token name", 0);
         fields[1] = FieldDescriptor("symbol", "string", "Token symbol", 0);
         fields[2] = FieldDescriptor("meta", "string", "Token metadata IPFS CID", 0);
@@ -151,6 +153,8 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
         fields[13] = FieldDescriptor("captainAllocBps", "uint16", "Captain token allocation in basis points", 0);
         fields[14] = FieldDescriptor("captainVestDuration", "uint64", "Captain vesting period in seconds", 0);
         fields[15] = FieldDescriptor("captainShareBps", "uint16", "Captain share of vault revenue in basis points", 0);
+        fields[16] = FieldDescriptor("playerUnlockBps", "uint16", "Player unlock at launch in basis points", 0);
+        fields[17] = FieldDescriptor("playerVestDuration", "uint64", "Player vesting period in seconds", 0);
         schema.fields = fields;
     }
 
@@ -206,6 +210,11 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
         }
         if (!_inRange(config.captainShareBps, ranges.captainShareBps.min, ranges.captainShareBps.max)) {
             return CaptainShareOutOfRange.selector;
+        }
+
+        if (config.playerUnlockBps > ranges.playerUnlockBps.max) return PlayerUnlockOutOfRange.selector;
+        if (!_inRange(config.playerVestDuration, ranges.playerVestDuration.min, ranges.playerVestDuration.max)) {
+            return PlayerVestDurationOutOfRange.selector;
         }
 
         if (config.walletCap == 0 || config.walletCap > MAX_WALLET_CAP) return InvalidWalletCap.selector;
@@ -271,6 +280,8 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
         ranges.maxBonusShareBps = BpsRange(5_000, 10_000);
         ranges.captainAllocBps = BpsRange(0, 500);
         ranges.captainShareBps = BpsRange(0, 5_000);
+        ranges.playerUnlockBps = BpsRange(0, 3_000);
+        ranges.playerVestDuration = DurationRange(1 days, 30 days);
     }
 
     function _inRange(uint256 value, uint256 min, uint256 max) private pure returns (bool) {
