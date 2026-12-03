@@ -450,6 +450,18 @@ contract TugLauncherForkTest is TugBase {
         _assertLaunchError(launcher, ITugLauncher.GameNotStarted.selector);
     }
 
+    function test_CannotScheduleAutoLaunchAtRefundingBoundary() public {
+        TugLauncher launcher = _newGame();
+        _start(launcher);
+        vm.warp(launcher.deadline());
+        assertEq(launcher.phase(), Phase.REFUNDING);
+
+        (bool ok, bytes4 reason) = launcher.canScheduleAutoLaunch();
+        _assertGate(ok, reason, ITugLauncher.BuyInClosed.selector);
+        vm.expectRevert(reason);
+        launcher.scheduleAutoLaunch();
+    }
+
     function test_TriggerRejectsNonServiceCaller() public {
         TugLauncher launcher = _newGame();
         vm.expectRevert(ITugLauncher.OnlyTriggerService.selector);

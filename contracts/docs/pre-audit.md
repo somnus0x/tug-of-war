@@ -6,14 +6,14 @@ The code is the source of truth. Where this brief and the code disagree, the cod
 
 ## Scope
 
-Review the commit that contains this file. `src/launcher`, `src/vault`, `src/libraries` and `src/interfaces` have not changed since commit `bc530ef`, which is the source verified on BSC testnet.
+Review the commit that contains this file. The candidate adds time-based staker rewards, rejects auto-launch scheduling in the refunding phase, and advertises the vault factory's native-BNB quote and 80% tax slot constraints in `tokenCreationPolicies()`. The earlier BSC testnet deployment was verified against `bc530ef`.
 
 | File | Lines | Role |
 |---|---:|---|
 | [`src/launcher/TugLauncher.sol`](../src/launcher/TugLauncher.sol) | 657 | One game: captain deposits, buy-in, launch, refunds, token claims, captain vesting, optional auto-launch |
 | [`src/launcher/TugLauncherFactory.sol`](../src/launcher/TugLauncherFactory.sol) | 241 | Validates a game config and deploys a launcher beacon proxy. Called by the Portal |
-| [`src/vault/TugVault.sol`](../src/vault/TugVault.sol) | 325 | Receives the token's tax in BNB and pays captains and stakers |
-| [`src/vault/TugVaultFactory.sol`](../src/vault/TugVaultFactory.sol) | 94 | Deploys a vault beacon proxy during launch. Called by the Portal |
+| [`src/vault/TugVault.sol`](../src/vault/TugVault.sol) | 392 | Receives the token's tax in BNB and pays captains and stakers |
+| [`src/vault/TugVaultFactory.sol`](../src/vault/TugVaultFactory.sol) | 104 | Deploys a vault beacon proxy during launch. Called by the Portal |
 | [`src/libraries/TugMath.sol`](../src/libraries/TugMath.sol) | 88 | Pull weight, rope, splits, pro-rata shares, vesting |
 | [`src/interfaces/`](../src/interfaces) | 898 | Types, errors, events and the Portal floor interface |
 
@@ -37,16 +37,16 @@ The unit tests need no RPC. The fork tests skip unless an RPC is set.
 
 | Suite | Tests | Needs |
 |---|---:|---|
-| `test/unit` | 26 | Nothing |
-| `test/fork` on BSC testnet | 49 | `BSC_TESTNET_RPC_URL` |
-| `test/fork` on BNB Chain | 48 | `TUG_FORK_CHAIN=bsc` and `BSC_RPC_URL` |
+| `test/unit` and the deploy script's chain guard | 28 | Nothing |
+| `test/fork` on BSC testnet | 51 | `BSC_TESTNET_RPC_URL` |
+| `test/fork` on BNB Chain | 51 | `TUG_FORK_CHAIN=bsc` and `BSC_RPC_URL` |
 
 ```sh
 BSC_TESTNET_RPC_URL=<testnet rpc> forge test
-TUG_FORK_CHAIN=bsc BSC_RPC_URL=<mainnet rpc> forge test --no-match-path 'test/fork/Scripts*'
+TUG_FORK_CHAIN=bsc BSC_RPC_URL=<mainnet rpc> forge test
 ```
 
-Every fork test deploys fresh factories against the live Portal on the fork. The BNB Chain run is the same suite with the mainnet Trigger Service and router. `Scripts.fork.t.sol` exercises the testnet deploy scripts and only runs on testnet.
+The fork suites deploy fresh factories against the live Portal on a fork. The BNB Chain suite uses the mainnet Trigger Service and router. `Scripts.fork.t.sol` simulates deployment on each chain when its RPC is set and runs the game demo on testnet. Setting both RPCs adds the other chain's script test to the selected suite, for 80 tests total.
 
 ## How it works
 
@@ -137,7 +137,8 @@ These are choices, listed so they are not reported as surprises.
 - **A team with no pull gets nothing.** The other team takes the whole bonus and its captain the whole captain allocation. This needs `captainMinDeposit` of zero and a zero deposit.
 - **Anyone can launch and anyone can cancel after the accept window.** The creator has no special rights.
 - **The token's metadata is whatever the creator passes**, including empty. There are no tax-exempt addresses and no creator buy.
-- **In the vault, an empty team's share goes to the other team.** If both are empty, staker revenue carries forward and goes to whoever is staked at a later sync.
+- **Captain tax rewards accrue on recognition.** With stake present, each recognized staker payout starts its own 24-hour linear release. The vault settles elapsed rewards before changing stake balances.
+- **In the vault, an empty team's share goes to the other team.** If both are empty, newly recognized staker revenue and rewards released during the gap carry forward. The next stake starts a fresh 24-hour window for the carry.
 - **A recipient that cannot receive BNB only blocks itself.** A staker in that position can still unstake.
 - **`defaultConfig()` returns a 3-minute game.** It is a view helper for the UI. The allowed range is 60 seconds to 7 days.
 - **Nothing sweeps leftovers.** Rounding dust, tokens a player never claims and BNB forced into a contract stay where they are.
@@ -147,8 +148,7 @@ These are choices, listed so they are not reported as surprises.
 
 ## Known limitations
 
-- **A stake made just before a tax payout takes a full share of it.** Tax reaches the vault in lumps when the token's tax processor dispatches, and anyone can trigger that. The vault credits each lump to whoever is staked at that moment. A holder can therefore stake, dispatch, unstake and claim in one transaction, and take most of a payout from wallets that were staked while it built up. Staked tokens are never at risk; only the BNB yield is. `test_MeasureSameTransactionStakeAgainstHeldStake` measures it: a 9,000-token stake made in the same transaction took 90% of the payout from a 1,000-token stake held for two days. This is open, and we would like the reviewer's view on the fix. Releasing each payout over a fixed window is the option we are considering.
-- **`scheduleAutoLaunch` accepts payment at the exact deadline second of a game that missed its minimum.** The game is already refunding, so the request can never launch and one Trigger Service fee is spent. The rest of the budget is withdrawable.
+- **Staker releases start when the vault recognizes a payout.** After a tax dispatch, a successful sync starts the window. Stake held during that window earns a share regardless of when the tax was collected. Captain claims preview their full share as soon as BNB reaches the vault. The demo script syncs after dispatch.
 - **Auto-launch does not fit the Trigger Service's callback gas cap.** The cap is 2,000,000 gas. Launching used about 4.7 million gas on a BSC testnet fork and about 5.9 million on a BNB Chain fork, so the capped callback reverts and leaves the game unchanged. `test_MeasureTriggerLaunchAgainstCallbackGasCap` measures this. Manual `launch()` is unaffected. Flap's documentation says anyone can retry a failed request through the service with all available gas, which would reach the same launch path. Our UIs do not offer scheduling.
 - **Scheduling costs the fee for six requests up front.** One is spent at once. The rest is the budget for overtime reschedules and is withdrawable by the funder after launch or once refunding.
 
@@ -173,8 +173,8 @@ The contracts read the Portal, Guardian and docks through `LaunchVaultAddresses`
 
 ## Deployment
 
-- BSC testnet addresses are in [`deployments/97.json`](../deployments/97.json). The source is verified.
-- Nothing is deployed on BNB Chain yet. The deploy script is testnet-only today.
+- The prior verified BSC testnet addresses are in [`deployments/97.json`](../deployments/97.json). The candidate requires a new deployment.
+- `Deploy.s.sol` selects chain 97 or 56 from the RPC. With `--broadcast`, it writes the simulated addresses to `deployments/<chainId>.json`. Confirm them against transaction receipts. Dry runs preserve existing deployment records. BNB Chain deployment is pending.
 - Deployment order: vault factory, launcher implementation, launcher beacon owned by the predicted launcher factory address, launcher factory, then `setLauncherFactory`. [`Deploy.s.sol`](../script/Deploy.s.sol)
 
 ## Where each behaviour is tested
@@ -187,7 +187,7 @@ The contracts read the Portal, Guardian and docks through `LaunchVaultAddresses`
 | Floor | `test_FactoryFloorParityForSixMultiplierCases`, the five `test_Unavailable…` tests, `test_ZeroFloorIsAvailableButZeroMinRaiseIsRejected` |
 | Launch and refund | `test_SecondLaunchRevertsAndUsesOnlyTheRaise`, `test_RefundOpensAtDeadlineWhenMinimumMissed`, `test_GraceCutoffRefundsEvenWhenMinimumMetAndPortalReverts`, `test_RefundRejectsReentrancyAndPaysOnce` |
 | Token claims and vesting | `test_AllocationClaimsMatchReserveWithinOneTokenAndCapBlowout`, `test_CaptainAllocationsVestLinearlyAndNothingVestsAtLaunch` |
-| Auto-launch | The five `test_Trigger…` tests, `test_StaleTriggerRequestDoesNothing`, both `test_WithdrawTriggerBudget…` tests |
-| Vault | `test_MeasureSameTransactionStakeAgainstHeldStake`, `test_FullJourneyTradesTaxAndPaysStakersAndCaptains`, `test_EmptyTeamsCarryOrRedirectRevenueAndDoNotPayCaptainsTwice`, `test_UnequalTeamStakeKeepsTheFixedRopeSplit`, `test_StakerThatCannotReceiveBnbCanWithdrawAllTokens`, `test_ZeroValuePingDoesNotRecognizePriorPayoutsAsRevenue` |
+| Auto-launch | The five `test_Trigger…` tests, `test_CannotScheduleAutoLaunchAtRefundingBoundary`, `test_StaleTriggerRequestDoesNothing`, both `test_WithdrawTriggerBudget…` tests |
+| Vault | `test_OverlappingPayoutsStartAtRecognitionAndAccrueOnlyDuringStake`, `test_ReleaseDuringEmptyIntervalCarriesIntoFreshWindow`, `test_FullJourneyTradesTaxAndPaysStakersAndCaptains`, `test_EmptyTeamsCarryOrRedirectRevenueAndDoNotPayCaptainsTwice`, `test_UnequalTeamStakeKeepsTheFixedRopeSplit`, `test_StakerThatCannotReceiveBnbCanWithdrawAllTokens`, `test_ZeroValuePingDoesNotRecognizePriorPayoutsAsRevenue` |
 | Factory pairing and upgrades | `test_VaultFactoryRefusesLauncherFromAnotherFactory`, `test_VaultFactoryPairingAndUpgradeAreRestricted` |
 | Math | `test/unit/TugMath.t.sol`, including four fuzz tests on conservation and over-allocation |

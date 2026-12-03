@@ -267,7 +267,7 @@ struct VaultView {
 /// @param team Effective locked Team ID. Use the recorded vault team when set, otherwise launcher.teamOf(staker).
 ///        Team.NONE means the wallet is free to choose on first stake.
 /// @param staked Amount credited to the wallet in token wei.
-/// @param pendingRewards BNB wei claimable after the same sync used by claimRewards, including eligible carry.
+/// @param pendingRewards Released BNB wei claimable after the same sync used by claimRewards.
 /// @param tokenBalance Wallet's liquid token balance in token wei.
 /// @param allowance Token allowance from the wallet to the vault, in token wei.
 struct StakerView {

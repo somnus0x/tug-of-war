@@ -447,7 +447,7 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         if (currentPhase == Phase.CANCELLED) return GameCancelled.selector;
         if (currentPhase == Phase.LAUNCHED) return AlreadyLaunched.selector;
         if (currentPhase == Phase.AWAITING_CAPTAINS) return GameNotStarted.selector;
-        if (block.timestamp > deadline) return BuyInClosed.selector;
+        if (currentPhase == Phase.REFUNDING || block.timestamp > deadline) return BuyInClosed.selector;
         if (_triggerFunder != address(0)) return AutoLaunchAlreadyScheduled.selector;
         return bytes4(0);
     }

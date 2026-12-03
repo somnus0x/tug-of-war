@@ -19,8 +19,9 @@ import {TugMath} from "src/libraries/TugMath.sol";
 contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITugVault {
     uint256 private constant REWARD_SCALE = 1e36;
     uint256 private constant PREVIEW_STAKE = 1_000 ether;
+    uint256 private constant REWARD_RELEASE_WINDOW = 1 days;
     string private constant SPLIT_DESCRIPTION =
-        "The vault receives 80% of trading tax and deflation receives 20%. Captains and staker pools split their shares by the final rope. An empty staker pool's share goes to the other pool, and two empty pools carry rewards forward. The launcher holds the token reserve.";
+        "The vault receives 80% of trading tax and deflation receives 20%. Captains and staker pools split their shares by the final rope. Each staker payout releases over 24 hours. An empty staker pool's share goes to the other pool, and two empty pools carry rewards forward. The launcher holds the token reserve.";
 
     struct RevenueSync {
         uint256 balance;
@@ -30,6 +31,14 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
         TeamPair captainAccrued;
         TeamPair accRewardPerShare;
         uint256 undistributed;
+        uint256 toRelease;
+        uint256 released;
+    }
+
+    struct RewardCheckpoint {
+        uint256 timestamp;
+        uint256 total;
+        uint256 weightedTotal;
     }
 
     address private immutable _factory;
@@ -50,6 +59,9 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
     // Store the accumulator at the last settlement. Round each earned interval down.
     mapping(address => uint256) private _rewardDebt;
     mapping(address => uint256) private _owed;
+
+    RewardCheckpoint[] private _rewardCheckpoints;
+    uint256 private _releasedRewards;
 
     error OnlyFactory();
     error InvalidVaultSetup();
@@ -97,6 +109,10 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
         stakeOf[msg.sender] += received;
         if (team == Team.BLUE) _totalStaked.blue += received;
         else _totalStaked.red += received;
+        if (_undistributed != 0) {
+            _startRewardRelease(_undistributed);
+            _undistributed = 0;
+        }
         emit Staked(msg.sender, team, received);
     }
 
@@ -247,7 +263,7 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
 
     /// @notice Version of this vault implementation for Guardian upgrades.
     function version() external pure returns (string memory) {
-        return "v1.0.0";
+        return "v1.1.0";
     }
 
     function _previewSync() private view returns (RevenueSync memory next) {
@@ -262,12 +278,14 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
         next.captainAccrued.red += redCaptain;
         next.accRewardPerShare = _accRewardPerShare;
 
-        uint256 available = stakerPart + _undistributed;
+        next.released = _releasedAt(block.timestamp);
+        uint256 available = next.released - _releasedRewards;
         TeamPair memory staked = _totalStaked;
         if (staked.blue == 0 && staked.red == 0) {
-            next.undistributed = available;
+            next.undistributed = _undistributed + stakerPart + available;
             return next;
         }
+        next.toRelease = stakerPart + _undistributed;
 
         if (staked.blue == 0) next.toStakers.red = available;
         else if (staked.red == 0) next.toStakers.blue = available;
@@ -287,7 +305,56 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
         _undistributed = next.undistributed;
         _captainAccrued = next.captainAccrued;
         _accRewardPerShare = next.accRewardPerShare;
+        _releasedRewards = next.released;
+        if (next.toRelease != 0) _startRewardRelease(next.toRelease);
         emit Synced(next.revenue, next.toCaptains, next.toStakers.blue, next.toStakers.red, next.undistributed);
+    }
+
+    function _startRewardRelease(uint256 amount) private {
+        uint256 timestamp = block.timestamp;
+        uint256 total = amount;
+        uint256 weightedTotal = amount * timestamp;
+        uint256 length = _rewardCheckpoints.length;
+        if (length != 0) {
+            RewardCheckpoint storage latest = _rewardCheckpoints[length - 1];
+            total += latest.total;
+            weightedTotal += latest.weightedTotal;
+            if (latest.timestamp == timestamp) {
+                latest.total = total;
+                latest.weightedTotal = weightedTotal;
+                return;
+            }
+        }
+        _rewardCheckpoints.push(RewardCheckpoint(timestamp, total, weightedTotal));
+    }
+
+    function _releasedAt(uint256 timestamp) private view returns (uint256) {
+        uint256 length = _rewardCheckpoints.length;
+        if (length == 0) return 0;
+        RewardCheckpoint storage latest = _rewardCheckpoints[length - 1];
+        if (latest.timestamp + REWARD_RELEASE_WINDOW <= timestamp) return latest.total;
+
+        // Find the first release whose full window has not yet elapsed.
+        uint256 low = 0;
+        uint256 high = length - 1;
+        while (low < high) {
+            uint256 mid = (low + high) / 2;
+            if (_rewardCheckpoints[mid].timestamp + REWARD_RELEASE_WINDOW <= timestamp) low = mid + 1;
+            else high = mid;
+        }
+
+        uint256 maturedTotal = 0;
+        uint256 maturedWeightedTotal = 0;
+        if (low != 0) {
+            RewardCheckpoint storage matured = _rewardCheckpoints[low - 1];
+            maturedTotal = matured.total;
+            maturedWeightedTotal = matured.weightedTotal;
+        }
+
+        // Sum amount times elapsed seconds for every active release using the two cumulative totals.
+        uint256 activeTotal = latest.total - maturedTotal;
+        uint256 activeWeightedTotal = latest.weightedTotal - maturedWeightedTotal;
+        return maturedTotal + (activeTotal * timestamp - activeWeightedTotal) / REWARD_RELEASE_WINDOW;
     }
 
     function _settle(address staker, uint8 team) private {
