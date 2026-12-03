@@ -210,6 +210,24 @@ interface ITugLauncher is ITriggerReceiver {
     /// @return rules Current game's rules, with durations in seconds and rates in basis points.
     function getRules() external view returns (RulesView memory rules);
 
+    /// @notice Captains' share of vault revenue in basis points.
+    function captainShareBps() external view returns (uint16);
+
+    /// @notice Share of total supply allocated to the captains in basis points.
+    function captainAllocBps() external view returns (uint16);
+
+    /// @notice Maximum bonus share for either team when both teams have pull, in basis points.
+    function maxBonusShareBps() external view returns (uint16);
+
+    /// @notice Maximum accepted contribution per wallet, in BNB wei.
+    function walletCap() external view returns (uint256);
+
+    /// @notice Minimum deposit per captain, in BNB wei.
+    function captainMinDeposit() external view returns (uint256);
+
+    /// @notice Captain token vesting duration in seconds.
+    function captainVestDuration() external view returns (uint64);
+
     /// @notice Check whether a wallet can make a captain deposit of the proposed size.
     /// @param captain Prospective depositor.
     /// @param amount Proposed deposit in BNB wei.

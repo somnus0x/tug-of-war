@@ -27,6 +27,7 @@ Action gates return `(bool ok, bytes4 reason)`. A successful gate returns `(true
 | Factory `encodeConfig(TugConfig config)` | Returns canonical configuration bytes. | Pass these bytes as `data` to the Portal. |
 | Portal `SALT_LOCK_FEE()` and `newLauncher(address launcherFactory, bytes data)` | Read the fee in BNB wei, then send exactly that fee to the Portal with the factory address and encoded data. | Read `TugLauncherCreated(launcher, creator, captainBlue, captainRed, salt)` from the factory's logs for the game address. Decode factory validation and Portal transaction errors. |
 | Factory `isLauncher(address launcher)`, `gamesCount()`, `gameAt(uint256 index)`, `gamesOf(address captain)` | Return membership, count, address at a zero-based index, or the list of games for either captain, respectively. | Query indices below `gamesCount()`. The creation event indexes the launcher and both captains. |
+| Factory `gamesOfPage(address captain, uint256 offset, uint256 limit)` | Returns up to 100 launcher addresses in creation order and the total number of games for that captain. | Use a zero-based offset and a page size from 1 to 100. Advance the offset by the number of games returned. |
 
 `TugConfig` order is `name, symbol, meta, salt, duration, minRaise, walletCap, captainBlue, captainRed, vaultFactory, maxBonusShareBps, captainMinDeposit, acceptWindow, captainAllocBps, captainVestDuration, captainShareBps`. Name, symbol, and metadata CID are strings. Amounts use `uint256`, durations use `uint64`, basis points use `uint16`, and the salt uses `bytes32`.
 
@@ -70,6 +71,8 @@ Match the first four bytes of the revert data against these selectors.
 | Launcher `previewContribute(uint8 team, uint256 amount)` | Returns weighted `pull`, projected Blue share `newRopeBps` rounded down in basis points, and `wouldTriggerOvertime`. Amount is BNB wei. | Use `wouldTriggerOvertime` to preview an extension. To preview a leader change, compare the exact team pulls in `getGame().pullByTeam` before and after adding the previewed `pull` to the contributing team. The preview is computed at the current block, so a close leader-change or overtime prediction is an estimate. Handle `InvalidTeam` and use the contribution gate for wallet eligibility. |
 | Launcher `canContribute(address player, uint8 team, uint256 amount)` and payable `contribute(uint8 team)` | Gate takes wallet, Team ID, and BNB wei. Send that amount as value to the write. | `InvalidTeam`, `TeamLocked`, `ZeroContribution`, `WalletCapExceeded`, `CaptainsNotIn`, `BuyInClosed`, `GameCancelled`, `AlreadyLaunched`. Use `Contributed` and `Overtime` for the activity feed. |
 
+Hosts that read one value at a time can use `captainShareBps()`, `captainAllocBps()`, `maxBonusShareBps()`, `captainVestDuration()`, `walletCap()`, and `captainMinDeposit()` on the launcher. Those calls use the individual game's config. The first three values are in basis points, the vesting duration is in seconds, and the last two values are in BNB wei.
+
 ## After the clock
 
 Read the final deadline from `getGame()` and the 24-hour grace period from `getRules().launchGrace` in seconds. At `block.timestamp >= deadline`, an unlaunched game below its configured minimum enters `REFUNDING`. A game that met the minimum can launch from that timestamp during the grace period when the live Portal floor also clears. At `block.timestamp >= deadline + launchGrace`, any unlaunched game enters `REFUNDING` and the manual and automatic launch paths close. Refunds depend on local game state and time.
@@ -99,6 +102,8 @@ Use the token and vault addresses from `getGame()` or `Launched`. The launcher's
 | Vault `sync()` | No arguments. Accounts for incoming BNB and releases rewards up to the current block timestamp. | Anyone can sync. The `Synced` event reports new revenue and released allocations in BNB wei. The allocations can include rewards from earlier receipts. |
 
 ### Trading tax
+
+Trading tax applies for the first 30 days after launch. Previously collected tax can still reach the vault and release after that date. Earned rewards remain claimable.
 
 1. Sells can trigger liquidation of collected token tax into quote held by the tax processor. Read `taxProcessor() view returns (address)` on the launched token, then read `marketQuoteBalance() view returns (uint256)` on that processor to see the accumulated quote amount in wei.
 2. Anyone can call `dispatch()` on the processor to send the vault's share in native BNB. The UI may offer a **Dispatch tax** button when `marketQuoteBalance()` is positive. Captain claims preview their full share as soon as BNB arrives.

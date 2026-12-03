@@ -325,6 +325,30 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         rules.launchGrace = LAUNCH_GRACE;
     }
 
+    function captainShareBps() external view returns (uint16) {
+        return _config.captainShareBps;
+    }
+
+    function captainAllocBps() external view returns (uint16) {
+        return _config.captainAllocBps;
+    }
+
+    function maxBonusShareBps() external view returns (uint16) {
+        return _config.maxBonusShareBps;
+    }
+
+    function walletCap() external view returns (uint256) {
+        return _config.walletCap;
+    }
+
+    function captainMinDeposit() external view returns (uint256) {
+        return _config.captainMinDeposit;
+    }
+
+    function captainVestDuration() external view returns (uint64) {
+        return _config.captainVestDuration;
+    }
+
     function canDepositCaptain(address captain, uint256 amount) external view returns (bool ok, bytes4 reason) {
         reason = _checkCaptainDeposit(_captainTeam(captain), amount);
         return (reason == bytes4(0), reason);

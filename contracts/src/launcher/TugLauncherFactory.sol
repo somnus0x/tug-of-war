@@ -18,6 +18,7 @@ import {TUG_POOL_TOKEN, TUG_TOTAL_SUPPLY, TugLauncher} from "./TugLauncher.sol";
 
 contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
     uint8 private constant LAUNCH_KIND = uint8(IPortalTypes.LaunchKind.DIRECT_V2_POOL_TAX);
+    uint256 private constant MAX_CAPTAIN_GAME_PAGE_SIZE = 100;
 
     address public immutable portal;
     address public immutable pairedVaultFactory;
@@ -95,6 +96,23 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
 
     function gamesOf(address captain) external view returns (address[] memory) {
         return _captainGames[captain];
+    }
+
+    function gamesOfPage(address captain, uint256 offset, uint256 limit)
+        external
+        view
+        returns (address[] memory games, uint256 total)
+    {
+        address[] storage captainGames = _captainGames[captain];
+        total = captainGames.length;
+        if (offset >= total) return (new address[](0), total);
+
+        uint256 cappedLimit = FixedPointMathLib.min(limit, MAX_CAPTAIN_GAME_PAGE_SIZE);
+        uint256 size = FixedPointMathLib.min(total - offset, cappedLimit);
+        games = new address[](size);
+        for (uint256 i; i < size; ++i) {
+            games[i] = captainGames[offset + i];
+        }
     }
 
     function launcherDataSchema() external pure override returns (LauncherDataSchema memory schema) {

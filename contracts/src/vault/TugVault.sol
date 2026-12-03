@@ -21,7 +21,7 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
     uint256 private constant PREVIEW_STAKE = 1_000 ether;
     uint256 private constant REWARD_RELEASE_WINDOW = 1 days;
     string private constant SPLIT_DESCRIPTION =
-        "The vault receives 80% of trading tax and deflation receives 20%. Captains and staker pools split their shares by the final rope. Each staker payout releases over 24 hours. An empty staker pool's share goes to the other pool, and two empty pools carry rewards forward. The launcher holds the token reserve.";
+        "The vault receives 80% of trading tax and deflation receives 20%. Trading tax applies for 30 days after launch. Previously collected tax can still be released and claimed after that. Captains and staker pools split their shares by the final rope. Each staker payout releases over 24 hours. An empty staker pool's share goes to the other pool, and two empty pools carry rewards forward. The launcher holds the token reserve.";
 
     struct RevenueSync {
         uint256 balance;
