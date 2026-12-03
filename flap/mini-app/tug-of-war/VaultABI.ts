@@ -1,12 +1,49 @@
-// Fragments of the deployed Tug of War contracts on BSC testnet (chain 97).
-// Source: contracts/abi in the tug-of-war repo. Shared tooling keeps this file name.
+// Fragments of the deployed Tug of War contracts on BSC testnet (chain 97), plus every custom error so
+// failure reasons decode to names. Source: contracts/abi in the tug-of-war repo. Shared tooling keeps this file name.
 export const LAUNCHER_ABI = [
+ {
+  "type": "function",
+  "name": "canCancel",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "ok",
+    "type": "bool"
+   },
+   {
+    "name": "reason",
+    "type": "bytes4"
+   }
+  ],
+  "stateMutability": "view"
+ },
  {
   "type": "function",
   "name": "canClaim",
   "inputs": [
    {
     "name": "player",
+    "type": "address"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "ok",
+    "type": "bool"
+   },
+   {
+    "name": "reason",
+    "type": "bytes4"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "canClaimCaptain",
+  "inputs": [
+   {
+    "name": "captain",
     "type": "address"
    }
   ],
@@ -115,6 +152,13 @@ export const LAUNCHER_ABI = [
  },
  {
   "type": "function",
+  "name": "cancel",
+  "inputs": [],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
   "name": "captainIn",
   "inputs": [
    {
@@ -162,6 +206,53 @@ export const LAUNCHER_ABI = [
   "inputs": [],
   "outputs": [],
   "stateMutability": "payable"
+ },
+ {
+  "type": "function",
+  "name": "getCaptain",
+  "inputs": [
+   {
+    "name": "captain",
+    "type": "address"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "captainView",
+    "type": "tuple",
+    "components": [
+     {
+      "name": "team",
+      "type": "uint8"
+     },
+     {
+      "name": "deposited",
+      "type": "bool"
+     },
+     {
+      "name": "allocation",
+      "type": "uint256"
+     },
+     {
+      "name": "vested",
+      "type": "uint256"
+     },
+     {
+      "name": "claimed",
+      "type": "uint256"
+     },
+     {
+      "name": "claimable",
+      "type": "uint256"
+     },
+     {
+      "name": "vestEnd",
+      "type": "uint64"
+     }
+    ]
+   }
+  ],
+  "stateMutability": "view"
  },
  {
   "type": "function",
@@ -599,6 +690,156 @@ export const LAUNCHER_ABI = [
    }
   ],
   "anonymous": false
+ },
+ {
+  "type": "error",
+  "name": "AcceptWindowClosed",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "AcceptWindowOpen",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "AlreadyLaunched",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "AutoLaunchAlreadyScheduled",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "BelowCaptainMinimum",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "BelowCreationFloor",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "BelowMinRaise",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "BuyInClosed",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "BuyInOpen",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "CaptainAlreadyIn",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "CaptainsNotIn",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "CreationFloorUnavailable",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "GameCancelled",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "GameNotStarted",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "InsufficientTriggerFee",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "InvalidTeam",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "LaunchGraceExpired",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "MinRaiseMet",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "NotCancellable",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "NotCaptain",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "NotLaunched",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "NotTriggerFunder",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "NothingToClaim",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "NothingToRefund",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "OnlyTriggerService",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "TeamLocked",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "TransferFailed",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "TriggerBudgetLocked",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "WalletCapExceeded",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "ZeroContribution",
+  "inputs": []
  }
 ] as const;
 export const FACTORY_ABI = [
@@ -1069,6 +1310,81 @@ export const FACTORY_ABI = [
    }
   ],
   "anonymous": false
+ },
+ {
+  "type": "error",
+  "name": "AcceptWindowOutOfRange",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "CaptainAllocOutOfRange",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "CaptainDepositExceedsWalletCap",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "CaptainShareOutOfRange",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "CaptainVestDurationOutOfRange",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "CreationFloorUnavailable",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "DurationOutOfRange",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "InvalidCaptains",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "InvalidSalt",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "InvalidVaultFactory",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "InvalidWalletCap",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "MaxBonusShareOutOfRange",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "MinRaiseBelowCreationFloor",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "NonCanonicalConfig",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "ZeroMinRaise",
+  "inputs": []
  }
 ] as const;
 export const PORTAL_ABI = [
