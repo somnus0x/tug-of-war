@@ -6,14 +6,14 @@ The code is the source of truth. Where this brief and the code disagree, the cod
 
 ## Scope
 
-Review the commit that contains this file. The candidate adds time-based staker rewards and rejects auto-launch scheduling in the refunding phase. The earlier BSC testnet deployment was verified against `bc530ef`.
+Review the commit that contains this file. The candidate adds time-based staker rewards, rejects auto-launch scheduling in the refunding phase, and advertises the vault factory's native-BNB quote and 80% tax slot constraints in `tokenCreationPolicies()`. The earlier BSC testnet deployment was verified against `bc530ef`.
 
 | File | Lines | Role |
 |---|---:|---|
 | [`src/launcher/TugLauncher.sol`](../src/launcher/TugLauncher.sol) | 657 | One game: captain deposits, buy-in, launch, refunds, token claims, captain vesting, optional auto-launch |
 | [`src/launcher/TugLauncherFactory.sol`](../src/launcher/TugLauncherFactory.sol) | 241 | Validates a game config and deploys a launcher beacon proxy. Called by the Portal |
 | [`src/vault/TugVault.sol`](../src/vault/TugVault.sol) | 392 | Receives the token's tax in BNB and pays captains and stakers |
-| [`src/vault/TugVaultFactory.sol`](../src/vault/TugVaultFactory.sol) | 94 | Deploys a vault beacon proxy during launch. Called by the Portal |
+| [`src/vault/TugVaultFactory.sol`](../src/vault/TugVaultFactory.sol) | 104 | Deploys a vault beacon proxy during launch. Called by the Portal |
 | [`src/libraries/TugMath.sol`](../src/libraries/TugMath.sol) | 88 | Pull weight, rope, splits, pro-rata shares, vesting |
 | [`src/interfaces/`](../src/interfaces) | 898 | Types, errors, events and the Portal floor interface |
 
@@ -37,7 +37,7 @@ The unit tests need no RPC. The fork tests skip unless an RPC is set.
 
 | Suite | Tests | Needs |
 |---|---:|---|
-| `test/unit` | 26 | Nothing |
+| `test/unit` | 27 | Nothing |
 | `test/fork` on BSC testnet | 51 | `BSC_TESTNET_RPC_URL` |
 | `test/fork` on BNB Chain | 50 | `TUG_FORK_CHAIN=bsc` and `BSC_RPC_URL` |
 

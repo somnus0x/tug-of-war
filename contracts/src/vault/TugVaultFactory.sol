@@ -77,7 +77,17 @@ contract TugVaultFactory is DirectLaunchVaultFactoryBase {
     }
 
     function tokenCreationPolicies() public pure override returns (FactoryPolicy[] memory) {
-        return new FactoryPolicy[](0);
+        FactoryPolicy[] memory policies = new FactoryPolicy[](2);
+        policies[0] = FactoryPolicy({
+            target: "quoteToken", operator: "eq", value: abi.encode(address(0)), description: "Native BNB quote only."
+        });
+        policies[1] = FactoryPolicy({
+            target: "vaultSlotBps",
+            operator: "eq",
+            value: abi.encode(uint256(VAULT_SLOT_BPS)),
+            description: "The vault receives 80% of the trading tax."
+        });
+        return policies;
     }
 
     function _validateSlotBps(IPortalTypes.FeeConfig[] memory slots) private view {

@@ -4,7 +4,9 @@ pragma solidity ^0.8.26;
 import {Test} from "forge-std/Test.sol";
 
 import {IFlapTriggerService, ITriggerReceiver} from "src/flap/IFlapTriggerService.sol";
+import {FactoryPolicy} from "src/flap/IVaultSchemas.sol";
 import {LaunchVaultAddresses} from "src/flap/LaunchVaultAddresses.sol";
+import {TugVaultFactory} from "src/vault/TugVaultFactory.sol";
 
 contract FlapSetupTest is Test {
     function test_ResolvesBscTestnetAddresses() public {
@@ -19,5 +21,18 @@ contract FlapSetupTest is Test {
         assertEq(IFlapTriggerService.getFee.selector, bytes4(keccak256("getFee()")));
         assertEq(IFlapTriggerService.getMaxCallbackGas.selector, bytes4(keccak256("getMaxCallbackGas()")));
         assertEq(ITriggerReceiver.trigger.selector, bytes4(keccak256("trigger(uint256)")));
+    }
+
+    function test_VaultFactoryCreationPoliciesMatchFlapFields() public {
+        TugVaultFactory factory = new TugVaultFactory();
+        FactoryPolicy[] memory policies = factory.tokenCreationPolicies();
+
+        assertEq(policies.length, 2);
+        assertEq(policies[0].target, "quoteToken");
+        assertEq(policies[0].operator, "eq");
+        assertEq(policies[0].value, abi.encode(address(0)));
+        assertEq(policies[1].target, "vaultSlotBps");
+        assertEq(policies[1].operator, "eq");
+        assertEq(policies[1].value, abi.encode(uint256(8_000)));
     }
 }
