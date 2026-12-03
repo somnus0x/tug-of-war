@@ -174,7 +174,7 @@ The contracts read the Portal, Guardian and docks through `LaunchVaultAddresses`
 ## Deployment
 
 - The prior verified BSC testnet addresses are in [`deployments/97.json`](../deployments/97.json). The candidate requires a new deployment.
-- `Deploy.s.sol` selects chain 97 or 56 from the RPC. With `--broadcast`, it writes the simulated addresses to `deployments/<chainId>.json`. Confirm them against transaction receipts. Dry runs preserve existing deployment records. BNB Chain deployment is pending.
+- `Deploy.s.sol` selects chain 97 or 56 from the RPC. The launcher factory constructor also rejects other chain IDs. With `--broadcast`, the script writes the simulated addresses to `deployments/<chainId>.json`. Confirm them against transaction receipts. Dry runs preserve existing deployment records. BNB Chain deployment is pending.
 - Deployment order: vault factory paired to the predicted launcher factory address, launcher implementation, launcher beacon owned by the predicted factory, then the launcher factory. The script verifies both sides of the pairing. [`Deploy.s.sol`](../script/Deploy.s.sol)
 
 ## Where each behaviour is tested

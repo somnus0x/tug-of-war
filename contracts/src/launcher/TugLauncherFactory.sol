@@ -8,6 +8,7 @@ import {UpgradeableBeacon} from "solady/utils/UpgradeableBeacon.sol";
 
 import {IPortal, IPortalTypes} from "src/flap/IPortal.sol";
 import {FieldDescriptor, LauncherDataSchema} from "src/flap/IVaultSchemas.sol";
+import {LaunchVaultAddresses} from "src/flap/LaunchVaultAddresses.sol";
 import {LauncherFactoryBase} from "src/flap/LauncherFactoryBase.sol";
 import {IPortalFloor} from "src/interfaces/IPortalFloor.sol";
 import {ITugLauncherFactory} from "src/interfaces/ITugLauncherFactory.sol";
@@ -35,6 +36,7 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
     address public immutable tokenImplementation;
     address private immutable _guardian;
     address private immutable _triggerService;
+    address private immutable _nameScreen;
     UpgradeableBeacon private immutable _beacon;
 
     mapping(address => bool) public isLauncher;
@@ -53,6 +55,8 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
         address tokenImpl,
         address service
     ) {
+        uint256 chainId = block.chainid;
+        if (chainId != 56 && chainId != 97) revert LaunchVaultAddresses.UnsupportedChain(chainId);
         if (
             hub == address(0) || guardian == address(0) || vaultFactory == address(0) || tokenImpl == address(0)
                 || service == address(0) || beacon.code.length == 0
@@ -65,6 +69,7 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
         pairedVaultFactory = vaultFactory;
         tokenImplementation = tokenImpl;
         _triggerService = service;
+        _nameScreen = chainId == 56 ? MAINNET_NAME_SCREEN : TESTNET_NAME_SCREEN;
     }
 
     function limits() external view returns (Limits memory configLimits) {
@@ -216,9 +221,8 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
     }
 
     function _screenTokenName(string memory name, string memory symbol) private view returns (bytes4) {
-        address screen = block.chainid == 56 ? MAINNET_NAME_SCREEN : TESTNET_NAME_SCREEN;
         (bool ok, bytes memory result) =
-            screen.staticcall(abi.encodeWithSignature("isScamWord(string,string)", name, symbol));
+            _nameScreen.staticcall(abi.encodeWithSignature("isScamWord(string,string)", name, symbol));
         if (!ok || result.length != 64) return NameScreeningUnavailable.selector;
         (uint256 blockedName, uint256 blockedSymbol) = abi.decode(result, (uint256, uint256));
         if (blockedName > 1 || blockedSymbol > 1) return NameScreeningUnavailable.selector;
