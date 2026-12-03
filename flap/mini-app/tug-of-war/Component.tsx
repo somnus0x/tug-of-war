@@ -16,6 +16,8 @@ const POLL_MS = 6000;
 const PHASE_KEYS = ["phase0", "phase1", "phase2", "phase3", "phase4", "phase5"] as const;
 const phaseKey = (p: number) => PHASE_KEYS[p] ?? "phase0";
 const SALT_CHUNK = 2048;
+// The most one game transaction may carry. Mirrors maxValueWei for tug-game in manifest.json.
+const MAX_SEND = 10n ** 19n;
 
 const C = { ground: "#120c22", panel: "#1f1739", line: "#3a2f63", cream: "#f5f0dc", soft: "#c9bfe6", lime: "#c6ff3d", blue: "#4a8dff", red: "#ff5468", gold: "#ffc83d" };
 const font = '"Courier New", ui-monospace, SFMono-Regular, Menlo, monospace';
@@ -49,6 +51,7 @@ const pct = (bps: number) => `${(bps / 100).toFixed(1)}%`;
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const same = (a?: string | null, b?: string | null) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 const zero = (a: string) => /^0x0{40}$/i.test(a);
+const daysOf = (seconds: bigint) => String(Number((Number(seconds) / 86400).toFixed(2)));
 const parseBnb = (text: string): bigint | null => {
   const t = text.trim();
   if (!/^(0|[1-9][0-9]{0,6})(\.[0-9]{1,18})?$/.test(t)) return null;
@@ -79,12 +82,20 @@ function useRoute(): { route: Route; go: (path: string) => void } {
   return { route, go };
 }
 
-// Finds the factory index of a launcher and returns a host-verified handle for it.
+// Finds the factory index of a launcher and returns a host-verified handle for it. Indexes seen on the home list are reused; otherwise the list is scanned newest first, eight at a time.
+const gameIndex = new Map<string, bigint>();
 async function resolveGame(sdk: Sdk, launcher: Address): Promise<{ index: bigint; handle: Handle } | null> {
+  const key = launcher.toLowerCase();
+  const known = gameIndex.get(key);
+  if (known !== undefined) return { index: known, handle: await sdk.resolveContract("tug-game", [known]) };
   const count = await sdk.readContract<bigint>({ address: "0xbFc1ccCB2D6a611219D387eC9A67a9DCF10C5431", abi: FACTORY_ABI, functionName: "gamesCount" });
-  for (let i = count - 1n; i >= 0n; i -= 1n) {
-    const at = await sdk.readContract<Address>({ address: "0xbFc1ccCB2D6a611219D387eC9A67a9DCF10C5431", abi: FACTORY_ABI, functionName: "gameAt", args: [i] });
-    if (same(at, launcher)) return { index: i, handle: await sdk.resolveContract("tug-game", [i]) };
+  for (let top = count - 1n; top >= 0n; top -= 8n) {
+    const indexes: bigint[] = [];
+    for (let i = top; i >= 0n && i > top - 8n; i -= 1n) indexes.push(i);
+    const found = await Promise.all(indexes.map(i => sdk.readContract<Address>({ address: "0xbFc1ccCB2D6a611219D387eC9A67a9DCF10C5431", abi: FACTORY_ABI, functionName: "gameAt", args: [i] })));
+    found.forEach((at, n) => gameIndex.set(at.toLowerCase(), indexes[n]));
+    const index = gameIndex.get(key);
+    if (index !== undefined) return { index, handle: await sdk.resolveContract("tug-game", [index]) };
   }
   return null;
 }
@@ -246,7 +257,9 @@ function Home({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
         const list: Game[] = [];
         for (let i = count - 1n; i >= 0n && list.length < 20; i -= 1n) {
           const handle = await sdk.resolveContract("tug-game", [i]);
-          list.push(await sdk.readContract<Game>({ contract: handle, abi: LAUNCHER_ABI, functionName: "getGame" }));
+          const game = await sdk.readContract<Game>({ contract: handle, abi: LAUNCHER_ABI, functionName: "getGame" });
+          gameIndex.set(game.launcher.toLowerCase(), i);
+          list.push(game);
         }
         if (live) setGames(list);
       } catch { if (live) setFailed(true); }
@@ -401,6 +414,7 @@ function Actions({ sdk, handle, game, player, onDone }: { sdk: Sdk; handle: Hand
   const [preview, setPreview] = useState<{ pull: bigint; rope: number; overtime: boolean } | null>(null);
   const [gates, setGates] = useState<{ deposit?: Gate; contribute?: Gate; launch?: Gate; cancel?: Gate; captain?: CaptainView }>({});
   const wei = parseBnb(amount);
+  const overSend = wei !== null && wei > MAX_SEND;
   const lockedTeam = player && player.team !== 0 ? player.team : null;
   const pickTeam = lockedTeam ?? team;
   const captainTeam = same(account, game.config.captainBlue) ? BLUE : same(account, game.config.captainRed) ? RED : 0;
@@ -469,7 +483,8 @@ function Actions({ sdk, handle, game, player, onDone }: { sdk: Sdk; handle: Hand
         <div key="cap" style={{ display: "grid", gap: 10 }}>
           <strong>{t("captainDepositTitle")}</strong>
           <Field label={t("amount")} value={amount} onChange={setAmount} hint={t("captainRange", undefined, { min: bnb(game.config.captainMinDeposit), max: bnb(game.config.walletCap) })} />
-          <Btn tone={captainTeam === BLUE ? "blue" : "red"} disabled={busy || wei === null || gates.deposit?.ok !== true} onClick={() => wei !== null && send("depositCaptain", [], wei)}>{t("depositCaptain")}</Btn>
+          <Btn tone={captainTeam === BLUE ? "blue" : "red"} disabled={busy || wei === null || overSend || gates.deposit?.ok !== true} onClick={() => wei !== null && send("depositCaptain", [], wei)}>{t("depositCaptain")}</Btn>
+          {overSend && <span style={{ fontSize: 12, color: C.red }}>{t("overSend", undefined, { v: bnb(MAX_SEND) })}</span>}
           {blocked(gates.deposit)}
         </div>,
       );
@@ -496,9 +511,10 @@ function Actions({ sdk, handle, game, player, onDone }: { sdk: Sdk; handle: Hand
         <span style={{ fontSize: 12, color: C.soft }}>{lockedTeam ? t("teamLocked") : t("teamPickOnce")}</span>
         <Field label={t("amount")} value={amount} onChange={setAmount} hint={player ? t("capLeft", undefined, { v: bnb(player.remainingCap) }) : undefined} />
         {preview && <span style={{ fontSize: 13, color: C.soft }}>{t("previewLine", undefined, { pull: Number(formatEther(preview.pull)).toFixed(3), rope: pct(preview.rope) })}{preview.overtime ? ` · ${t("overtime")}` : ""}</span>}
-        <Btn tone={pickTeam === BLUE ? "blue" : "red"} disabled={busy || wei === null || wei === 0n || gates.contribute?.ok !== true} onClick={() => wei !== null && send("contribute", [pickTeam], wei)}>
+        <Btn tone={pickTeam === BLUE ? "blue" : "red"} disabled={busy || wei === null || wei === 0n || overSend || gates.contribute?.ok !== true} onClick={() => wei !== null && send("contribute", [pickTeam], wei)}>
           {pickTeam === BLUE ? t("pullBlue") : t("pullRed")}
         </Btn>
+        {overSend && <span style={{ fontSize: 12, color: C.red }}>{t("overSend", undefined, { v: bnb(MAX_SEND) })}</span>}
         {blocked(gates.contribute)}
       </div>,
     );
@@ -523,7 +539,7 @@ function Actions({ sdk, handle, game, player, onDone }: { sdk: Sdk; handle: Hand
         </span>
         {c.claimable > 0n
           ? <Btn tone={captainTeam === BLUE ? "blue" : "red"} disabled={busy} onClick={() => send("claimCaptain")}>{t("claimCaptain", undefined, { v: coins(c.claimable) })}</Btn>
-          : <span style={{ fontSize: 12, color: C.soft }}>{t("captainNothingYet")}</span>}
+          : <span style={{ fontSize: 12, color: C.soft }}>{t("captainNothingYet", undefined, { days: daysOf(game.config.captainVestDuration) })}</span>}
       </div>,
     );
   }
@@ -549,7 +565,8 @@ function Rules({ t, config, open = false }: { t: Sdk["i18n"]["t"]; config?: Rule
   const lines = [
     t("rulesRaise"),
     t("rulesMeta"),
-    t("rulesSplit", undefined, { bonus: pctOf(1500 - c.captainAllocBps), captainAlloc: pctOf(c.captainAllocBps), vest: String(Number(c.captainVestDuration / 86400n)) }),
+    t("rulesSplit", undefined, { bonus: pctOf(1500 - c.captainAllocBps), captainAlloc: pctOf(c.captainAllocBps), vest: daysOf(c.captainVestDuration) }),
+    t("rulesClaim"),
     t("rulesRope", undefined, { cap: pctOf(c.maxBonusShareBps), loser: pctOf(10000 - c.maxBonusShareBps) }),
     t("rulesPull"),
     t("rulesRefund"),
@@ -645,7 +662,7 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
   const clockOk = minutes !== null && (durationRange === null || (minutes * 60n >= durationRange.min && minutes * 60n <= durationRange.max));
   const ready = !!base && form.name.trim().length > 0 && form.name.length <= 32 && /^[A-Za-z0-9]{1,10}$/.test(form.symbol)
     && isAddress(form.captainBlue) && isAddress(form.captainRed) && !same(form.captainBlue, form.captainRed)
-    && minRaise !== null && minRaise > 0n && (floor === null || minRaise >= floor) && walletCap !== null && walletCap > 0n && captainMin !== null && captainMin > 0n && captainMin <= walletCap && clockOk;
+    && minRaise !== null && minRaise > 0n && (floor === null || minRaise >= floor) && walletCap !== null && walletCap > 0n && walletCap <= MAX_SEND && captainMin !== null && captainMin > 0n && captainMin <= walletCap && clockOk;
 
   const create = async () => {
     if (!base || !ready || stage !== "idle") return;
@@ -710,14 +727,14 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
         <Field label={t("captainRed")} value={form.captainRed} onChange={set("captainRed")} placeholder="0x…" />
         <Field label={t("clockMinutes")} value={form.minutes} onChange={set("minutes")} hint={durationRange ? t("clockRange", undefined, { min: String(durationRange.min / 60n), max: String(durationRange.max / 60n) }) : undefined} />
         <Field label={t("minRaise")} value={form.minRaise} onChange={set("minRaise")} hint={t("minRaiseHint", undefined, { v: floor === null ? "—" : bnb(floor) })} />
-        <Field label={t("walletCap")} value={form.walletCap} onChange={set("walletCap")} />
+        <Field label={t("walletCap")} value={form.walletCap} onChange={set("walletCap")} hint={walletCap !== null && walletCap > MAX_SEND ? t("walletCapMax", undefined, { v: bnb(MAX_SEND) }) : undefined} />
         <Field label={t("captainMinField")} value={form.captainMin} onChange={set("captainMin")} hint={captainMin !== null && walletCap !== null && captainMin > walletCap ? t("captainOverCap") : undefined} />
       </div>
       {!wallet.isConnected ? <Btn onClick={() => wallet.connect()}>{t("connect")}</Btn>
         : wallet.isWrongNetwork ? <Btn onClick={() => void wallet.switchChain()} disabled={wallet.isSwitchingChain}>{t("switchChain")}</Btn>
         : <Btn disabled={!ready || stage !== "idle"} onClick={() => void create()}>{t("createGame")}</Btn>}
       <span style={{ fontSize: 12, color: C.soft }}>{t("createFee", undefined, { v: fee === null ? "—" : bnb(fee) })}</span>
-      <span style={{ fontSize: 12, color: C.soft }}>{t("fixedRulesLine")}</span>
+      <span style={{ fontSize: 12, color: C.soft }}>{t("fixedRulesLine", undefined, { cap: pctOf((base ?? DEFAULT_RULES).maxBonusShareBps), captainAlloc: pctOf((base ?? DEFAULT_RULES).captainAllocBps), vest: daysOf((base ?? DEFAULT_RULES).captainVestDuration), captainShare: pctOf((base ?? DEFAULT_RULES).captainShareBps), window: String(Number((base ?? DEFAULT_RULES).acceptWindow / 60n)) })}</span>
       <Rules t={t} config={base} open />
       {stageText && <span role="status" style={{ color: C.gold, fontSize: 13 }}>{stageText}</span>}
       {error && <span role="alert" style={{ color: C.red, fontSize: 13 }}>{error}</span>}
