@@ -88,6 +88,16 @@
             "name": "captainShareBps",
             "type": "uint16",
             "internalType": "uint16"
+          },
+          {
+            "name": "playerUnlockBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "playerVestDuration",
+            "type": "uint64",
+            "internalType": "uint64"
           }
         ]
       }
@@ -182,6 +192,16 @@
             "name": "captainShareBps",
             "type": "uint16",
             "internalType": "uint16"
+          },
+          {
+            "name": "playerUnlockBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "playerVestDuration",
+            "type": "uint64",
+            "internalType": "uint64"
           }
         ]
       }
@@ -242,6 +262,40 @@
         "name": "games",
         "type": "address[]",
         "internalType": "address[]"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "gamesOfPage",
+    "inputs": [
+      {
+        "name": "captain",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "offset",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "limit",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "games",
+        "type": "address[]",
+        "internalType": "address[]"
+      },
+      {
+        "name": "total",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "stateMutability": "view"
@@ -386,6 +440,40 @@
             "name": "creationFloorAvailable",
             "type": "bool",
             "internalType": "bool"
+          },
+          {
+            "name": "playerUnlockBps",
+            "type": "tuple",
+            "internalType": "struct BpsRange",
+            "components": [
+              {
+                "name": "min",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "max",
+                "type": "uint16",
+                "internalType": "uint16"
+              }
+            ]
+          },
+          {
+            "name": "playerVestDuration",
+            "type": "tuple",
+            "internalType": "struct DurationRange",
+            "components": [
+              {
+                "name": "min",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "max",
+                "type": "uint64",
+                "internalType": "uint64"
+              }
+            ]
           }
         ]
       }
@@ -538,6 +626,16 @@
             "name": "captainShareBps",
             "type": "uint16",
             "internalType": "uint16"
+          },
+          {
+            "name": "playerUnlockBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "playerVestDuration",
+            "type": "uint64",
+            "internalType": "uint64"
           }
         ]
       }
@@ -600,6 +698,11 @@
   },
   {
     "type": "error",
+    "name": "BlockedTokenNameOrSymbol",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "CaptainAllocOutOfRange",
     "inputs": []
   },
@@ -626,6 +729,11 @@
   {
     "type": "error",
     "name": "DurationOutOfRange",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InvalidCaptainMinDeposit",
     "inputs": []
   },
   {
@@ -660,7 +768,22 @@
   },
   {
     "type": "error",
+    "name": "NameScreeningUnavailable",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "NonCanonicalConfig",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "PlayerUnlockOutOfRange",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "PlayerVestDurationOutOfRange",
     "inputs": []
   },
   {

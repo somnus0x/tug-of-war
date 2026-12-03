@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {UpgradeableBeacon} from "solady/utils/UpgradeableBeacon.sol";
 
 import {IPortal, IPortalTypes} from "src/flap/IPortal.sol";
+import {IFlapTriggerService} from "src/flap/IFlapTriggerService.sol";
 import {LaunchVaultAddresses} from "src/flap/LaunchVaultAddresses.sol";
 import {ITugLauncherFactory} from "src/interfaces/ITugLauncherFactory.sol";
 import {TugConfig} from "src/interfaces/TugTypes.sol";
@@ -34,6 +35,7 @@ abstract contract TugBase is Test {
     TugLauncherFactory internal factory;
     TugVaultFactory internal vaultFactory;
     uint256 internal saltFee;
+    uint256 internal captainFee;
 
     address internal constant creator = address(0xA1);
     address internal constant blue = address(0xA2);
@@ -70,10 +72,12 @@ abstract contract TugBase is Test {
         admin = IPortalProxyAdmin(PORTAL_PROXY_ADMIN).owner();
         emit log_named_address("Portal admin", admin);
         saltFee = portal.SALT_LOCK_FEE();
+        captainFee = 3 * IFlapTriggerService(TRIGGER_SERVICE).getFee();
 
-        vaultFactory = new TugVaultFactory();
+        address expectedFactory = vm.computeCreateAddress(address(this), uint256(vm.getNonce(address(this))) + 3);
+        vaultFactory = new TugVaultFactory(expectedFactory);
         factory = _deployLauncherFactory();
-        vaultFactory.setLauncherFactory(address(factory));
+        assertEq(vaultFactory.launcherFactory(), address(factory));
 
         vm.label(creator, "Creator");
         vm.label(blue, "Blue captain");
@@ -147,7 +151,7 @@ abstract contract TugBase is Test {
 
     function _deposit(TugLauncher launcher, address captain, uint256 amount) internal {
         vm.prank(captain);
-        launcher.depositCaptain{value: amount}();
+        launcher.depositCaptain{value: amount + captainFee}();
     }
 
     function _start(TugLauncher launcher) internal {

@@ -198,28 +198,23 @@
   },
   {
     "type": "function",
-    "name": "canScheduleAutoLaunch",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "ok",
-        "type": "bool",
-        "internalType": "bool"
-      },
-      {
-        "name": "reason",
-        "type": "bytes4",
-        "internalType": "bytes4"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "cancel",
     "inputs": [],
     "outputs": [],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "captainAllocBps",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -230,6 +225,19 @@
         "name": "",
         "type": "address",
         "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "captainDepositCap",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "stateMutability": "view"
@@ -255,6 +263,19 @@
   },
   {
     "type": "function",
+    "name": "captainMinDeposit",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "captainRed",
     "inputs": [],
     "outputs": [
@@ -262,6 +283,45 @@
         "name": "",
         "type": "address",
         "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "captainShareBps",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "captainTriggerFee",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "captainVestDuration",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "stateMutability": "view"
@@ -549,6 +609,16 @@
                 "name": "captainShareBps",
                 "type": "uint16",
                 "internalType": "uint16"
+              },
+              {
+                "name": "playerUnlockBps",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "playerVestDuration",
+                "type": "uint64",
+                "internalType": "uint64"
               }
             ]
           },
@@ -676,9 +746,9 @@
             "internalType": "uint256"
           },
           {
-            "name": "triggerFunder",
-            "type": "address",
-            "internalType": "address"
+            "name": "triggerScheduled",
+            "type": "bool",
+            "internalType": "bool"
           },
           {
             "name": "token",
@@ -765,6 +835,16 @@
             "name": "remainingCap",
             "type": "uint256",
             "internalType": "uint256"
+          },
+          {
+            "name": "vested",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "vestEnd",
+            "type": "uint64",
+            "internalType": "uint64"
           }
         ]
       }
@@ -862,12 +942,27 @@
             "internalType": "uint64"
           },
           {
-            "name": "maxExtensions",
-            "type": "uint8",
-            "internalType": "uint8"
+            "name": "minOvertimeExtension",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "maxOvertimeDuration",
+            "type": "uint64",
+            "internalType": "uint64"
           },
           {
             "name": "launchGrace",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "playerUnlockBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "playerVestDuration",
             "type": "uint64",
             "internalType": "uint64"
           }
@@ -911,6 +1006,19 @@
   },
   {
     "type": "function",
+    "name": "maxBonusShareBps",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "minRaise",
     "inputs": [],
     "outputs": [
@@ -924,6 +1032,19 @@
   },
   {
     "type": "function",
+    "name": "nextOvertimeExtension",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "phase",
     "inputs": [],
     "outputs": [
@@ -931,6 +1052,32 @@
         "name": "",
         "type": "uint8",
         "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "playerUnlockBps",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "playerVestDuration",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "stateMutability": "view"
@@ -1036,13 +1183,6 @@
   },
   {
     "type": "function",
-    "name": "scheduleAutoLaunch",
-    "inputs": [],
-    "outputs": [],
-    "stateMutability": "payable"
-  },
-  {
-    "type": "function",
     "name": "teamOf",
     "inputs": [
       {
@@ -1101,6 +1241,44 @@
   },
   {
     "type": "function",
+    "name": "triggerFeeOf",
+    "inputs": [
+      {
+        "name": "captain",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "triggerFeeRefundable",
+    "inputs": [
+      {
+        "name": "captain",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "triggerService",
     "inputs": [],
     "outputs": [
@@ -1121,6 +1299,19 @@
         "name": "",
         "type": "address",
         "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "walletCap",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "stateMutability": "view"
@@ -1425,11 +1616,6 @@
   },
   {
     "type": "error",
-    "name": "AutoLaunchAlreadyScheduled",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "BelowCaptainMinimum",
     "inputs": []
   },
@@ -1456,6 +1642,11 @@
   {
     "type": "error",
     "name": "CaptainAlreadyIn",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "CaptainDepositCapExceeded",
     "inputs": []
   },
   {
@@ -1546,6 +1737,11 @@
   {
     "type": "error",
     "name": "TriggerBudgetLocked",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "TriggerFeeUnavailable",
     "inputs": []
   },
   {

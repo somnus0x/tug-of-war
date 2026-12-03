@@ -22,18 +22,18 @@ interface ITugLauncher is ITriggerReceiver {
     /// @param executeAfter Earliest execution Unix timestamp in seconds.
     event AutoLaunchScheduled(uint256 indexed requestId, uint64 executeAfter);
 
-    /// @notice An overtime reschedule stopped because the trigger budget could not pay the fee or the request reverted.
-    /// @param requestId Trigger Service request ID whose callback could not reschedule.
+    /// @notice A trigger request could not be scheduled or rescheduled.
+    /// @param requestId Previous request ID, or zero if the first request failed to schedule.
     event AutoLaunchStopped(uint256 indexed requestId);
 
-    /// @notice The automatic launch funder withdrew the unused budget.
-    /// @param funder Wallet receiving the withdrawal.
+    /// @notice A captain withdrew their share of unused trigger fees.
+    /// @param funder Captain receiving the withdrawal.
     /// @param amount Unused budget paid in BNB wei.
     event TriggerBudgetWithdrawn(address indexed funder, uint256 amount);
 
     /// @notice The accept window expired and the game was cancelled.
     /// @param captain Captain who deposited, or zero if neither captain deposited.
-    /// @param refunded BNB wei returned to that captain.
+    /// @param refunded Always zero. The captain withdraws separately through refund(), which emits Refunded.
     event Cancelled(address indexed captain, uint256 refunded);
 
     /// @notice A player added BNB and pull to a team.
@@ -93,6 +93,8 @@ interface ITugLauncher is ITriggerReceiver {
     error CaptainAlreadyIn();
     /// @notice The captain deposit was below the configured minimum in BNB wei.
     error BelowCaptainMinimum();
+    /// @notice The captain payment exceeds the protocol's captain deposit cap.
+    error CaptainDepositCapExceeded();
     /// @notice Both captains must deposit before players can contribute.
     error CaptainsNotIn();
     /// @notice The captain accept window is still open.
@@ -107,10 +109,10 @@ interface ITugLauncher is ITriggerReceiver {
     error GameNotStarted();
     /// @notice Only the configured Trigger Service may invoke the callback.
     error OnlyTriggerService();
-    /// @notice A funder has already scheduled an automatic launch.
-    error AutoLaunchAlreadyScheduled();
-    /// @notice The payment was below the automatic launch quote in BNB wei.
+    /// @notice The captain's payment was below the required trigger fee in BNB wei.
     error InsufficientTriggerFee();
+    /// @notice The Trigger Service could not quote its live fee.
+    error TriggerFeeUnavailable();
     /// @notice The buy-in deadline has passed.
     error BuyInClosed();
     /// @notice The buy-in deadline has not arrived.
@@ -135,18 +137,18 @@ interface ITugLauncher is ITriggerReceiver {
     error NothingToRefund();
     /// @notice The caller did not fund the automatic launch request.
     error NotTriggerFunder();
-    /// @notice Unused trigger fees stay locked until the game launches or enters refunding.
+    /// @notice Unused trigger fees stay locked until the game launches, enters refunding, or is cancelled.
     error TriggerBudgetLocked();
     /// @notice The requested BNB or token transfer failed.
     error TransferFailed();
 
-    /// @notice Deposit BNB wei as one of the two captains. The second deposit starts buy-in.
-    /// @dev Reverts for a non-captain, repeat deposit, closed or cancelled game, or an amount outside the wallet limits.
+    /// @notice Deposit a captain's principal plus captainTriggerFee(). The second deposit starts buy-in.
+    /// @dev Only the principal counts toward the raise, pull and deposit limits. The second deposit attempts scheduling.
     function depositCaptain() external payable;
 
-    /// @notice Cancel at or after the accept deadline if fewer than two captains deposited and return any deposit.
+    /// @notice Cancel at or after the accept deadline if fewer than two captains deposited.
     /// @dev The phase stays AWAITING_CAPTAINS until this call succeeds. CANCELLED and GameCancelled apply after
-    ///      cancellation. Reverts while acceptance is open, when the game cannot cancel, or if the refund fails.
+    ///      cancellation. A captain can withdraw their deposit through refund after cancellation.
     function cancel() external;
 
     /// @notice Add BNB wei and weighted pull to a team before the buy-in deadline.
@@ -160,12 +162,12 @@ interface ITugLauncher is ITriggerReceiver {
     ///      Portal launch errors may also propagate.
     function launch() external;
 
-    /// @notice Recover the caller's BNB contribution when the game enters refunding.
+    /// @notice Recover the caller's BNB contribution after cancellation or when the game enters refunding.
     /// @dev Refunds open at the deadline below minRaise, or at deadline plus launchGrace for any unlaunched game.
-    ///      Reverts before refunds open, for a launched or cancelled game, or if the BNB transfer fails or is empty.
+    ///      Reverts before refunds open, for a launched game, or if the BNB transfer fails or is empty.
     function refund() external;
 
-    /// @notice Claim the caller's base and bonus allocation in token wei.
+    /// @notice Claim the caller's unlocked base and bonus tokens.
     /// @dev Reverts before launch, if nothing is claimable, or if the token transfer fails.
     function claim() external;
 
@@ -173,22 +175,14 @@ interface ITugLauncher is ITriggerReceiver {
     /// @dev Reverts for non-captains, before launch, if nothing is vested and unclaimed, or if the transfer fails.
     function claimCaptain() external;
 
-    /// @notice Fund the first Trigger Service request and the overtime budget in BNB wei.
-    /// @dev Reverts before the game starts, after the deadline, on a repeat schedule or terminal game,
-    ///      or if the payment is below the live quote. Trigger Service errors may also propagate.
-    function scheduleAutoLaunch() external payable;
-
-    /// @notice Return the unused automatic launch budget in BNB wei to its funder.
-    /// @dev Reverts for a different caller, before launch or refunding, for a zero balance, or on transfer failure.
-    ///      Emits TriggerBudgetWithdrawn on success.
+    /// @notice Withdraw the calling captain's unused trigger fees after launch, refunding or cancellation.
     function withdrawTriggerBudget() external;
 
     /// @notice Process the current request, reschedule for overtime, or launch if eligible.
-    /// @dev State checks return without reverting. Caller checks revert with OnlyTriggerService for any other caller.
-    ///      Stale requests, refunding, and an unavailable or unmet floor are no-ops, as are callbacks after launch
-    ///      or at or after the grace cutoff. For an overtime reschedule, if triggerBudget is below getFee() or
-    ///      requestTrigger reverts, emit AutoLaunchStopped and return with the request ID and budget unchanged.
-    ///      Manual launch remains available when eligible.
+    /// @dev Only the Trigger Service may call this. A missing or unmet launch floor reverts so it can retry.
+    ///      Stale requests and callbacks after launch or once refunding cannot launch. If an overtime request
+    ///      cannot be funded or scheduled, the previous request ID and unused budget are retained and manual launch
+    ///      remains available after the deadline.
     /// @param requestId Trigger Service request ID.
     function trigger(uint256 requestId) external override;
 
@@ -210,9 +204,36 @@ interface ITugLauncher is ITriggerReceiver {
     /// @return rules Current game's rules, with durations in seconds and rates in basis points.
     function getRules() external view returns (RulesView memory rules);
 
+    /// @notice Captains' share of vault revenue in basis points.
+    function captainShareBps() external view returns (uint16);
+
+    /// @notice Share of total supply allocated to the captains in basis points.
+    function captainAllocBps() external view returns (uint16);
+
+    /// @notice Maximum bonus share for either team when both teams have pull, in basis points.
+    function maxBonusShareBps() external view returns (uint16);
+
+    /// @notice Maximum accepted contribution per wallet, in BNB wei.
+    function walletCap() external view returns (uint256);
+
+    /// @notice Minimum deposit per captain, in BNB wei.
+    function captainMinDeposit() external view returns (uint256);
+
+    /// @notice Maximum captain deposit, in BNB wei.
+    function captainDepositCap() external view returns (uint256);
+
+    /// @notice Captain token vesting duration in seconds.
+    function captainVestDuration() external view returns (uint64);
+
+    /// @notice Share of the player's allocation unlocked at launch, in basis points.
+    function playerUnlockBps() external view returns (uint16);
+
+    /// @notice Player vesting duration in seconds after launch.
+    function playerVestDuration() external view returns (uint64);
+
     /// @notice Check whether a wallet can make a captain deposit of the proposed size.
     /// @param captain Prospective depositor.
-    /// @param amount Proposed deposit in BNB wei.
+    /// @param amount Proposed principal plus captainTriggerFee(), in BNB wei.
     /// @return ok Whether the deposit can proceed.
     /// @return reason Deposit error selector, or bytes4(0) on success.
     function canDepositCaptain(address captain, uint256 amount) external view returns (bool ok, bytes4 reason);
@@ -223,11 +244,6 @@ interface ITugLauncher is ITriggerReceiver {
     /// @return ok Whether the accept window expired with fewer than two deposits.
     /// @return reason Cancellation error selector, or bytes4(0) on success.
     function canCancel() external view returns (bool ok, bytes4 reason);
-
-    /// @notice Check game eligibility to schedule the first automatic launch.
-    /// @return ok Whether the game state permits scheduling.
-    /// @return reason State error selector, or bytes4(0) on success. Use autoLaunchQuote for the payment.
-    function canScheduleAutoLaunch() external view returns (bool ok, bytes4 reason);
 
     /// @notice Check whether a wallet can contribute the proposed amount to a team.
     /// @param player Prospective contributor.
@@ -268,17 +284,27 @@ interface ITugLauncher is ITriggerReceiver {
     /// @return pull Weighted contribution in BNB wei.
     /// @return newRopeBps Blue's projected share of total pull in basis points, rounded down.
     /// @return wouldTriggerOvertime Whether a contribution during buy-in changes the leader based on exact team pulls,
-    ///         counting a tie as Team.NONE, with deadline minus block.timestamp at most overtimeWindow and
-    ///         extensionsUsed below maxExtensions.
+    ///         counting a tie as Team.NONE, within overtimeWindow, with no extension at the same timestamp,
+    ///         and with time remaining under the total overtime limit.
     function previewContribute(uint8 team, uint256 amount)
         external
         view
         returns (uint256 pull, uint16 newRopeBps, bool wouldTriggerOvertime);
 
-    /// @notice Read the live Trigger Service fee for the first request and the five possible overtime requests.
-    /// @dev Reverts if the Trigger Service fee read fails.
-    /// @return amount Recommended scheduling payment in BNB wei.
+    /// @notice Read the live combined trigger prepayment for both captains, in BNB wei.
     function autoLaunchQuote() external view returns (uint256 amount);
+
+    /// @notice Read one captain's trigger prepayment at the current fee, in BNB wei.
+    function captainTriggerFee() external view returns (uint256);
+
+    /// @notice Read a captain's personal trigger prepayment, in BNB wei.
+    function triggerFeeOf(address captain) external view returns (uint256);
+
+    /// @notice Read a captain's currently withdrawable trigger fees, in BNB wei.
+    function triggerFeeRefundable(address captain) external view returns (uint256);
+
+    /// @notice Read the seconds that the next qualifying lead change would add, or zero at the overtime limit.
+    function nextOvertimeExtension() external view returns (uint64);
 
     /// @notice Read the current Phase value.
     function phase() external view returns (uint8);
@@ -326,7 +352,7 @@ interface ITugLauncher is ITriggerReceiver {
     function factory() external view returns (address);
     /// @notice Read the configured Trigger Service address.
     function triggerService() external view returns (address);
-    /// @notice Read the current request ID. Use getGame().triggerFunder to check whether a request was scheduled.
+    /// @notice Read the current request ID. Use getGame().triggerScheduled to check whether a request is active.
     function autoLaunchRequestId() external view returns (uint256);
     /// @notice Read the unused Trigger Service budget in BNB wei.
     function triggerBudget() external view returns (uint256);

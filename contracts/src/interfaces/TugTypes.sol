@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
+uint256 constant MIN_CAPTAIN_DEPOSIT = 0.01 ether;
+uint256 constant MAX_CAPTAIN_DEPOSIT = 0.1 ether;
+uint256 constant MAX_WALLET_CAP = 10 ether;
+
 /// @notice Team IDs used by the launcher and vault.
 library Team {
     uint8 internal constant NONE = 0;
@@ -69,6 +73,8 @@ struct BpsRange {
 /// @param captainAllocBps Captain token allocation as basis points of total supply.
 /// @param captainVestDuration Captain vesting period from launch, in seconds.
 /// @param captainShareBps Captains' share of vault revenue in basis points.
+/// @param playerUnlockBps Player allocation unlocked at launch, in basis points.
+/// @param playerVestDuration Player vesting duration in seconds from launch.
 struct TugConfig {
     string name;
     string symbol;
@@ -86,6 +92,8 @@ struct TugConfig {
     uint16 captainAllocBps;
     uint64 captainVestDuration;
     uint16 captainShareBps;
+    uint16 playerUnlockBps;
+    uint64 playerVestDuration;
 }
 
 /// @notice Data for the waiting, buy-in, and post-game screens.
@@ -101,9 +109,9 @@ struct TugConfig {
 /// @param deadline Current Unix buy-in deadline in seconds, including overtime. Zero before game start.
 ///        Buy-in requires block.timestamp < deadline. Eligible launches and refunds open at
 ///        block.timestamp >= deadline. During buy-in, a contribution extends the deadline if it changes the
-///        leader, counting a tie as Team.NONE, with deadline minus block.timestamp at most overtimeWindow
-///        and extensionsUsed below maxExtensions.
-/// @param extensionsUsed Number of overtime extensions applied.
+///        leader, counting a tie as Team.NONE, within overtimeWindow and at most once per timestamp.
+///        Overtime cannot move the deadline past originalDeadline plus maxOvertimeDuration.
+/// @param extensionsUsed Number of overtime extensions applied, saturated at 255.
 /// @param currentWeightBps Contribution weight at the current time, in basis points.
 /// @param raised Total BNB raised, in wei.
 /// @param raisedByTeam BNB raised by each team, in wei.
@@ -112,7 +120,7 @@ struct TugConfig {
 /// @param ropeBps Blue's current share of total pull, in basis points. Rounds down. Use pullByTeam to decide the leader.
 /// @param autoLaunchRequestId Current Trigger Service request ID. Zero can be a valid ID.
 /// @param triggerBudget Unspent Trigger Service budget in BNB wei.
-/// @param triggerFunder Address eligible to withdraw the unused budget. Zero before scheduling.
+/// @param triggerScheduled Whether the launcher has an active Trigger Service request.
 /// @param token Address of the launched token, or zero before launch.
 /// @param pool Address of the liquidity pool, or zero before launch.
 /// @param vault Address of the paired vault, or zero before launch.
@@ -137,7 +145,7 @@ struct GameView {
     uint16 ropeBps;
     uint256 autoLaunchRequestId;
     uint256 triggerBudget;
-    address triggerFunder;
+    bool triggerScheduled;
     address token;
     address pool;
     address vault;
@@ -154,6 +162,8 @@ struct GameView {
 /// @param claimable Base and bonus amount currently claimable, in token wei.
 /// @param refundable Amount currently refundable in BNB wei.
 /// @param remainingCap Remaining contribution headroom in BNB wei.
+/// @param vested Total unlocked player tokens, including amounts already claimed.
+/// @param vestEnd Unix timestamp when the player allocation finishes vesting.
 struct PlayerView {
     uint8 team;
     uint256 contribution;
@@ -164,6 +174,8 @@ struct PlayerView {
     uint256 claimable;
     uint256 refundable;
     uint256 remainingCap;
+    uint256 vested;
+    uint64 vestEnd;
 }
 
 /// @notice One captain's vested token allocation in the launcher.
@@ -201,9 +213,12 @@ struct CaptainAllocView {
 /// @param startWeightBps Initial contribution weight in basis points.
 /// @param overtimeWindow Inclusive window in seconds before the current deadline in which a change in leader,
 ///        counting a tie as Team.NONE, can extend buy-in.
-/// @param overtimeExtension Seconds added per overtime extension.
-/// @param maxExtensions Maximum number of overtime extensions.
+/// @param overtimeExtension Seconds added by the first overtime extension.
+/// @param minOvertimeExtension Smallest overtime extension, in seconds.
+/// @param maxOvertimeDuration Maximum total seconds that overtime can add.
 /// @param launchGrace Number of seconds after the final deadline before an unlaunched game opens refunds.
+/// @param playerUnlockBps Player allocation unlocked at launch, in basis points.
+/// @param playerVestDuration Player vesting duration in seconds from launch.
 struct RulesView {
     uint16 buyTaxBps;
     uint16 sellTaxBps;
@@ -221,8 +236,11 @@ struct RulesView {
     uint16 startWeightBps;
     uint64 overtimeWindow;
     uint64 overtimeExtension;
-    uint8 maxExtensions;
+    uint64 minOvertimeExtension;
+    uint64 maxOvertimeDuration;
     uint64 launchGrace;
+    uint16 playerUnlockBps;
+    uint64 playerVestDuration;
 }
 
 /// @notice Configuration limits and live creation floor for the factory's fixed pool and paired vault.
@@ -234,6 +252,8 @@ struct RulesView {
 /// @param captainShareBps Allowed captain share of vault revenue in basis points.
 /// @param minRaiseFloor Portal creation floor in BNB wei, rounded up. Read with creationFloorAvailable.
 /// @param creationFloorAvailable Whether the Portal floor could be read. True with zero is a valid zero floor.
+/// @param playerUnlockBps Allowed player unlock range in basis points.
+/// @param playerVestDuration Allowed player vesting duration in seconds.
 struct Limits {
     DurationRange duration;
     DurationRange acceptWindow;
@@ -243,15 +263,16 @@ struct Limits {
     BpsRange captainShareBps;
     uint256 minRaiseFloor;
     bool creationFloorAvailable;
+    BpsRange playerUnlockBps;
+    DurationRange playerVestDuration;
 }
 
 /// @notice Vault data for both teams.
 /// @param teamStaked Current team totals in token wei.
 /// @param rewardPer1000NewTokensPerBnb BNB wei earned by 1,000 newly credited tokens for 1 BNB of new
 ///        vault revenue. Evaluate each team as an independent join. Deduct the captain share, split the
-///        staker portion by the final rope, and redirect the other team's portion if it would still be
-///        empty. Multiply the resulting team portion by 1,000e18 and divide by the team's current stake
-///        plus 1,000e18, rounding down. This rate excludes previously carried revenue.
+///        staker portion by the final rope, then prorate that share by the new stake and the team's open stake.
+///        Only the portion released after player vesting earns for open stake. This rate excludes carried rewards.
 /// @param captainAccrued Total captain accrual by team in BNB wei, including the next sync.
 /// @param captainClaimed Previously claimed captain revenue by team in BNB wei.
 /// @param undistributed Staker revenue in BNB wei that would stay carried after the next sync.
@@ -267,7 +288,7 @@ struct VaultView {
 /// @param team Effective locked Team ID. Use the recorded vault team when set, otherwise launcher.teamOf(staker).
 ///        Team.NONE means the wallet is free to choose on first stake.
 /// @param staked Amount credited to the wallet in token wei.
-/// @param pendingRewards BNB wei claimable after the same sync used by claimRewards, including eligible carry.
+/// @param pendingRewards Released BNB wei claimable after the same sync used by claimRewards.
 /// @param tokenBalance Wallet's liquid token balance in token wei.
 /// @param allowance Token allowance from the wallet to the vault, in token wei.
 struct StakerView {

@@ -11,7 +11,7 @@ import {Phase, Team} from "src/interfaces/TugTypes.sol";
 
 contract InterfacesTest is Test {
     string private constant CONFIG_TUPLE =
-        "(string,string,string,bytes32,uint64,uint256,uint256,address,address,address,uint16,uint256,uint64,uint16,uint64,uint16)";
+        "(string,string,string,bytes32,uint64,uint256,uint256,address,address,address,uint16,uint256,uint64,uint16,uint64,uint16,uint16,uint64)";
 
     function test_TeamAndPhaseIds() public pure {
         assertEq(Team.NONE, 0);
@@ -33,7 +33,6 @@ contract InterfacesTest is Test {
         _assertSelector(ITugLauncher.refund.selector, "refund()");
         _assertSelector(ITugLauncher.claim.selector, "claim()");
         _assertSelector(ITugLauncher.claimCaptain.selector, "claimCaptain()");
-        _assertSelector(ITugLauncher.scheduleAutoLaunch.selector, "scheduleAutoLaunch()");
         _assertSelector(ITugLauncher.withdrawTriggerBudget.selector, "withdrawTriggerBudget()");
         _assertSelector(ITugLauncher.trigger.selector, "trigger(uint256)");
     }
@@ -45,7 +44,12 @@ contract InterfacesTest is Test {
         _assertSelector(ITugLauncher.getRules.selector, "getRules()");
         _assertSelector(ITugLauncher.canDepositCaptain.selector, "canDepositCaptain(address,uint256)");
         _assertSelector(ITugLauncher.canCancel.selector, "canCancel()");
-        _assertSelector(ITugLauncher.canScheduleAutoLaunch.selector, "canScheduleAutoLaunch()");
+        _assertSelector(ITugLauncher.captainTriggerFee.selector, "captainTriggerFee()");
+        _assertSelector(ITugLauncher.triggerFeeOf.selector, "triggerFeeOf(address)");
+        _assertSelector(ITugLauncher.triggerFeeRefundable.selector, "triggerFeeRefundable(address)");
+        _assertSelector(ITugLauncher.nextOvertimeExtension.selector, "nextOvertimeExtension()");
+        _assertSelector(ITugLauncher.playerUnlockBps.selector, "playerUnlockBps()");
+        _assertSelector(ITugLauncher.playerVestDuration.selector, "playerVestDuration()");
         _assertSelector(ITugLauncher.canContribute.selector, "canContribute(address,uint8,uint256)");
         _assertSelector(ITugLauncher.canLaunch.selector, "canLaunch()");
         _assertSelector(ITugLauncher.canRefund.selector, "canRefund(address)");
@@ -81,6 +85,9 @@ contract InterfacesTest is Test {
         _assertSelector(ITugVault.getStaker.selector, "getStaker(address)");
         _assertSelector(ITugVault.getCaptain.selector, "getCaptain(address)");
         _assertSelector(ITugVault.teamStake.selector, "teamStake(uint8)");
+        _assertSelector(ITugVault.playerTeamStake.selector, "playerTeamStake(uint8)");
+        _assertSelector(ITugVault.playerStakeOf.selector, "playerStakeOf(address)");
+        _assertSelector(ITugVault.teamCarry.selector, "teamCarry(uint8)");
         _assertSelector(ITugVault.pendingRewards.selector, "pendingRewards(address)");
         _assertSelector(ITugVault.pendingCaptain.selector, "pendingCaptain(address)");
         _assertSelector(ITugVault.stakeOf.selector, "stakeOf(address)");

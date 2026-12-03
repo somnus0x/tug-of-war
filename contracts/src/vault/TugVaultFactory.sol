@@ -17,28 +17,17 @@ import {TugVault} from "./TugVault.sol";
 contract TugVaultFactory is DirectLaunchVaultFactoryBase {
     uint16 private constant VAULT_SLOT_BPS = 8_000;
 
-    address private immutable _deployer;
     UpgradeableBeacon public immutable beacon;
-    address public launcherFactory;
+    address public immutable launcherFactory;
 
-    error OnlyDeployer();
-    error LauncherFactoryAlreadySet();
-    error LauncherFactoryUnset();
     error UnrecognizedLauncher();
     error LauncherNotLaunching();
     error InvalidVaultSlotBps();
 
-    constructor() {
-        _deployer = msg.sender;
+    constructor(address pairedLauncherFactory) {
+        if (pairedLauncherFactory == address(0)) revert ZeroAddress();
+        launcherFactory = pairedLauncherFactory;
         beacon = new UpgradeableBeacon(address(this), address(new TugVault(address(this))));
-    }
-
-    /// @notice Pair this vault factory with the launcher factory after both are deployed.
-    function setLauncherFactory(address factory) external {
-        if (msg.sender != _deployer) revert OnlyDeployer();
-        if (launcherFactory != address(0)) revert LauncherFactoryAlreadySet();
-        if (factory == address(0)) revert ZeroAddress();
-        launcherFactory = factory;
     }
 
     function newVault(address token, address creator, uint8 kind, bytes calldata launchParams)
@@ -50,9 +39,7 @@ contract TugVaultFactory is DirectLaunchVaultFactoryBase {
         (IPortalTypes.CreateTaxTokenParams memory params, Distribution memory distribution, bytes memory vaultData) =
             _validateLaunch(token, creator, kind, launchParams);
 
-        address paired = launcherFactory;
-        if (paired == address(0)) revert LauncherFactoryUnset();
-        if (!ITugLauncherFactory(paired).isLauncher(creator)) revert UnrecognizedLauncher();
+        if (!ITugLauncherFactory(launcherFactory).isLauncher(creator)) revert UnrecognizedLauncher();
         if (keccak256(vaultData) != keccak256(abi.encode(creator))) revert InvalidVaultData();
         _validateSlotBps(params.feeConfigs);
         _requireNoReserveDistribution(distribution);
@@ -77,7 +64,17 @@ contract TugVaultFactory is DirectLaunchVaultFactoryBase {
     }
 
     function tokenCreationPolicies() public pure override returns (FactoryPolicy[] memory) {
-        return new FactoryPolicy[](0);
+        FactoryPolicy[] memory policies = new FactoryPolicy[](2);
+        policies[0] = FactoryPolicy({
+            target: "quoteToken", operator: "eq", value: abi.encode(address(0)), description: "Native BNB quote only."
+        });
+        policies[1] = FactoryPolicy({
+            target: "vaultSlotBps",
+            operator: "eq",
+            value: abi.encode(uint256(VAULT_SLOT_BPS)),
+            description: "The vault receives 80% of the trading tax."
+        });
+        return policies;
     }
 
     function _validateSlotBps(IPortalTypes.FeeConfig[] memory slots) private view {

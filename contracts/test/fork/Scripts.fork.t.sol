@@ -13,14 +13,18 @@ import {CreateGame} from "../../script/CreateGame.s.sol";
 import {DemoGame} from "../../script/DemoGame.s.sol";
 import {Deploy} from "../../script/Deploy.s.sol";
 import {MineSalt} from "../../script/MineSalt.s.sol";
+import {TugMainnet} from "../../script/TugMainnet.sol";
+import {TugScript} from "../../script/TugScript.sol";
 import {TugTestnet} from "../../script/TugTestnet.sol";
 import {IPortalProxyAdmin} from "./TugBase.sol";
 
-string constant FORK_DEPLOYMENT_PATH = "./deployments/97-fork-test.json";
-
 contract ForkDeploy is Deploy {
-    function _deploymentPath() internal pure override returns (string memory) {
-        return FORK_DEPLOYMENT_PATH;
+    function deploymentPath() external view returns (string memory) {
+        return _deploymentPath();
+    }
+
+    function _deploymentPath() internal view override returns (string memory) {
+        return string.concat("./deployments/", vm.toString(block.chainid), "-fork-test.json");
     }
 }
 
@@ -40,6 +44,31 @@ contract ScriptsForkTest is Test {
     address[6] private participants;
     address private trader;
 
+    function test_DeployRejectsUnsupportedChain() public {
+        vm.chainId(1);
+        ForkDeploy deploy = _deployScript();
+        vm.expectRevert(abi.encodeWithSelector(TugScript.WrongChain.selector, 1));
+        deploy.run();
+    }
+
+    function test_RunDeployScriptOnBnbChain() public {
+        if (bytes(vm.envOr("BSC_RPC_URL", string(""))).length == 0) {
+            vm.skip(true);
+            return;
+        }
+        vm.createSelectFork("bsc");
+        assertEq(block.chainid, TugMainnet.CHAIN_ID);
+        // The deploy must fail if it selects the other chain's Trigger Service.
+        vm.etch(TugTestnet.TRIGGER_SERVICE, hex"");
+
+        address deployer = _fund("DEPLOYER_PRIVATE_KEY", 1, 1 ether);
+        ForkDeploy deploy = _deployScript();
+        deployed = deploy.run();
+        assertEq(deployed.launcherFactory.tokenImplementation(), TugMainnet.TOKEN_IMPLEMENTATION);
+        assertEq(deploy.deploymentPath(), "./deployments/56-fork-test.json");
+        _assertAndRemoveDeploymentFile(deployer, deploy.deploymentPath());
+    }
+
     function test_RunDeployAndDemoScriptsOnBscTestnet() public {
         if (bytes(vm.envOr("BSC_TESTNET_RPC_URL", string(""))).length == 0) {
             vm.skip(true);
@@ -47,6 +76,7 @@ contract ScriptsForkTest is Test {
         }
         vm.createSelectFork("bsc_testnet");
         assertEq(block.chainid, TugTestnet.CHAIN_ID);
+        vm.etch(TugMainnet.TRIGGER_SERVICE, hex"");
         emit log_named_uint("BSC testnet fork block", block.number);
 
         address deployer = _fund("DEPLOYER_PRIVATE_KEY", 1, 1 ether);
@@ -60,18 +90,17 @@ contract ScriptsForkTest is Test {
         trader = _fund("TRADER_PRIVATE_KEY", 9, 0.15 ether);
 
         // Execute the Solidity script entrypoints without subjecting the script containers to the EIP-170 size limit.
-        ForkDeploy deploy = ForkDeploy(address(0xD001));
+        ForkDeploy deploy = _deployScript();
         createGame = CreateGame(address(0xD002));
         demo = DemoGame(address(0xD003));
-        vm.etch(address(deploy), vm.getDeployedCode("Scripts.fork.t.sol:ForkDeploy"));
         vm.etch(address(createGame), vm.getDeployedCode("CreateGame.s.sol:CreateGame"));
         vm.etch(address(demo), vm.getDeployedCode("DemoGame.s.sol:DemoGame"));
-        vm.allowCheatcodes(address(deploy));
         vm.allowCheatcodes(address(createGame));
         vm.allowCheatcodes(address(demo));
 
         deployed = abi.decode(_run("Deploy.run", address(deploy), abi.encodeCall(Deploy.run, ())), (Deploy.Deployment));
-        _assertAndRemoveDeploymentFile(deployer);
+        assertEq(deploy.deploymentPath(), "./deployments/97-fork-test.json");
+        _assertAndRemoveDeploymentFile(deployer, deploy.deploymentPath());
         _openFactories();
         vm.setEnv("TUG_LAUNCHER_FACTORY", vm.toString(address(deployed.launcherFactory)));
 
@@ -84,6 +113,7 @@ contract ScriptsForkTest is Test {
     function _realGame() private {
         _configure("Tug Main", 0.1 ether, 120);
         vm.setEnv("DURATION", "600");
+        vm.setEnv("PLAYER_UNLOCK_BPS", "0");
         vm.setEnv("DEPOSIT_CAPTAINS", "true");
         vm.setEnv("GAME_MODE", "launch");
 
@@ -98,14 +128,15 @@ contract ScriptsForkTest is Test {
         assertEq(state.config.salt, salt);
         assertEq(state.config.duration, 600);
         assertEq(state.config.acceptWindow, 120);
+        assertEq(state.config.playerUnlockBps, 0);
         uint256 floor = deployed.launcherFactory.limits().minRaiseFloor;
         assertGe(state.config.minRaise * 100, floor * 105);
         assertEq(state.config.minRaise % 0.01 ether, 0);
         assertEq(state.raised, 0.2 ether);
 
         uint256 remaining = state.config.minRaise - state.raised;
-        uint256 perWallet = remaining / 4;
-        _amounts(perWallet, perWallet, perWallet, remaining - 3 * perWallet);
+        uint256 perWallet = remaining / 3;
+        _amounts(1 wei, perWallet, perWallet, remaining - 2 * perWallet - 1);
         vm.setEnv("GAME_MODE", "refund");
         vm.expectRevert(
             abi.encodeWithSelector(
@@ -124,6 +155,14 @@ contract ScriptsForkTest is Test {
         assertGt(game.pool().code.length, 0);
 
         ITugVault vault = ITugVault(game.vault());
+        vm.warp(game.deadline() + 1);
+        assertEq(game.getPlayer(participants[0]).claimable, 0);
+        assertGt(game.getPlayer(participants[1]).claimable, 0);
+        _phase("DemoGame.claimAndStake during vesting", DemoGame.claimAndStake.selector);
+        assertEq(vault.stakeOf(participants[0]), 0);
+        assertGt(vault.stakeOf(participants[1]), 0);
+
+        vm.warp(game.getPlayer(participants[0]).vestEnd);
         _phase("DemoGame.claimAndStake", DemoGame.claimAndStake.selector);
         for (uint256 i; i < participants.length; ++i) {
             assertGt(vault.stakeOf(participants[i]), 0);
@@ -134,16 +173,21 @@ contract ScriptsForkTest is Test {
         _phase("DemoGame.tradeAndDispatch", DemoGame.tradeAndDispatch.selector);
         emit log_named_uint("Demo vault native balance (wei)", address(vault).balance);
         assertGt(address(vault).balance, 0);
-        uint256[6] memory previous;
-        for (uint256 i; i < participants.length; ++i) {
-            previous[i] = participants[i].balance;
-            assertGt(vault.pendingRewards(participants[i]), 0);
-        }
+        assertEq(vault.pendingRewards(participants[0]), 0);
         assertGt(vault.pendingCaptain(participants[4]), 0);
         assertGt(vault.pendingCaptain(participants[5]), 0);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
+        uint256[6] memory expectedBalances;
+        for (uint256 i; i < participants.length; ++i) {
+            address participant = participants[i];
+            uint256 rewards = vault.pendingRewards(participant);
+            if (i >= 4) rewards += vault.pendingCaptain(participant);
+            if (i != 0) assertGt(rewards, 0);
+            expectedBalances[i] = participant.balance + rewards;
+        }
         _phase("DemoGame.claimRewards", DemoGame.claimRewards.selector);
         for (uint256 i; i < participants.length; ++i) {
-            assertGt(participants[i].balance, previous[i]);
+            assertEq(participants[i].balance, expectedBalances[i]);
             assertEq(vault.pendingRewards(participants[i]), 0);
         }
         assertGt(vault.getCaptain(participants[4]).claimed, 0);
@@ -179,12 +223,13 @@ contract ScriptsForkTest is Test {
         _phase("DemoGame.deposits blue only", DemoGame.deposits.selector);
         assertTrue(game.captainIn(Team.BLUE));
         assertFalse(game.captainIn(Team.RED));
-        assertEq(participants[4].balance, before - 0.015 ether);
+        assertEq(participants[4].balance, before - 0.015 ether - game.captainTriggerFee());
         vm.expectRevert(ITugLauncher.AcceptWindowOpen.selector);
         demo.cancel();
         vm.warp(state.acceptDeadline);
         _phase("DemoGame.cancel", DemoGame.cancel.selector);
         assertEq(game.phase(), Phase.CANCELLED);
+        _phase("DemoGame.refund cancelled captain", DemoGame.refund.selector);
         assertEq(participants[4].balance, before);
     }
 
@@ -217,6 +262,10 @@ contract ScriptsForkTest is Test {
         assertGt(game.getGame().pullByTeam.red, game.getGame().pullByTeam.blue);
 
         vm.warp(game.deadline());
+        for (uint256 i = 4; i < participants.length; ++i) {
+            address captain = participants[i];
+            before[i] -= game.triggerFeeOf(captain) - game.triggerFeeRefundable(captain);
+        }
         _phase("DemoGame.refund", DemoGame.refund.selector);
         assertEq(address(game).balance, 0);
         for (uint256 i; i < participants.length; ++i) {
@@ -235,6 +284,8 @@ contract ScriptsForkTest is Test {
         vm.setEnv("MIN_RAISE", "");
         vm.setEnv("WALLET_CAP", vm.toString(uint256(3 ether)));
         vm.setEnv("CAPTAIN_MIN_DEPOSIT", vm.toString(captainDeposit));
+        vm.setEnv("PLAYER_UNLOCK_BPS", "2000");
+        vm.setEnv("PLAYER_VEST_DURATION", vm.toString(uint256(7 days)));
         vm.setEnv("SALT", "");
         vm.setEnv("SALT_SEED", vm.toString(keccak256(abi.encode(name, address(deployed.launcherFactory)))));
     }
@@ -256,10 +307,16 @@ contract ScriptsForkTest is Test {
         vm.stopPrank();
     }
 
-    function _assertAndRemoveDeploymentFile(address deployer) private {
-        string memory json = vm.readFile(FORK_DEPLOYMENT_PATH);
-        vm.removeFile(FORK_DEPLOYMENT_PATH);
-        assertEq(vm.parseJsonUint(json, ".chainId"), TugTestnet.CHAIN_ID);
+    function _deployScript() private returns (ForkDeploy script) {
+        script = ForkDeploy(address(0xD001));
+        vm.etch(address(script), vm.getDeployedCode("Scripts.fork.t.sol:ForkDeploy"));
+        vm.allowCheatcodes(address(script));
+    }
+
+    function _assertAndRemoveDeploymentFile(address deployer, string memory path) private {
+        string memory json = vm.readFile(path);
+        vm.removeFile(path);
+        assertEq(vm.parseJsonUint(json, ".chainId"), block.chainid);
         assertEq(vm.parseJsonUint(json, ".blockNumber"), block.number);
         assertEq(vm.parseJsonAddress(json, ".deployer"), deployer);
         assertEq(vm.parseJsonAddress(json, ".launcherFactory"), address(deployed.launcherFactory));

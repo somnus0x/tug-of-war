@@ -33,8 +33,18 @@ interface ITugLauncherFactory {
     error CaptainAllocOutOfRange();
     /// @notice The captain share of vault revenue is outside its basis-point range.
     error CaptainShareOutOfRange();
-    /// @notice The wallet contribution cap is zero BNB wei.
+    /// @notice The wallet contribution cap is zero or above the factory limit.
     error InvalidWalletCap();
+    /// @notice The configured captain minimum is outside the factory deposit range.
+    error InvalidCaptainMinDeposit();
+    /// @notice Flap rejected the token name or symbol.
+    error BlockedTokenNameOrSymbol();
+    /// @notice Flap's token name screening could not return a valid result.
+    error NameScreeningUnavailable();
+    /// @notice The player unlock percentage exceeds the factory limit.
+    error PlayerUnlockOutOfRange();
+    /// @notice The player vesting duration is outside the factory range.
+    error PlayerVestDurationOutOfRange();
     /// @notice The captain minimum deposit exceeds the wallet cap in BNB wei.
     error CaptainDepositExceedsWalletCap();
     /// @notice The configured minimum raise is zero BNB wei.
@@ -92,4 +102,15 @@ interface ITugLauncherFactory {
     /// @param captain Wallet to look up.
     /// @return games Recorded launcher addresses.
     function gamesOf(address captain) external view returns (address[] memory games);
+
+    /// @notice List up to 100 games that named a given captain, in creation order.
+    /// @param captain Wallet to look up.
+    /// @param offset Zero-based index of the first game in the page.
+    /// @param limit Maximum number of games to return, capped at 100.
+    /// @return games Page of launcher addresses. Empty when offset is out of range or limit is zero.
+    /// @return total Total number of games that named the captain.
+    function gamesOfPage(address captain, uint256 offset, uint256 limit)
+        external
+        view
+        returns (address[] memory games, uint256 total);
 }
