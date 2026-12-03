@@ -18,6 +18,7 @@ import {ITugLauncher} from "src/interfaces/ITugLauncher.sol";
 import {
     CaptainAllocView,
     GameView,
+    MAX_CAPTAIN_DEPOSIT,
     Phase,
     PlayerView,
     RulesView,
@@ -139,12 +140,7 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         address captain;
         if (_captainDeposited.blue) captain = _config.captainBlue;
         else if (_captainDeposited.red) captain = _config.captainRed;
-        uint256 amount = contribution[captain];
-        if (amount != 0) {
-            contribution[captain] = 0;
-            _sendBnb(captain, amount);
-        }
-        emit Cancelled(captain, amount);
+        emit Cancelled(captain, 0);
     }
 
     function contribute(uint8 team) external payable {
@@ -345,6 +341,11 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         return _config.captainMinDeposit;
     }
 
+    function captainDepositCap() public view returns (uint256) {
+        uint256 cap = _config.walletCap;
+        return cap < MAX_CAPTAIN_DEPOSIT ? cap : MAX_CAPTAIN_DEPOSIT;
+    }
+
     function captainVestDuration() external view returns (uint64) {
         return _config.captainVestDuration;
     }
@@ -442,6 +443,7 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         if (block.timestamp >= _acceptDeadline) return AcceptWindowClosed.selector;
         if (amount < _config.captainMinDeposit) return BelowCaptainMinimum.selector;
         if (amount > _config.walletCap) return WalletCapExceeded.selector;
+        if (amount > MAX_CAPTAIN_DEPOSIT) return CaptainDepositCapExceeded.selector;
         return bytes4(0);
     }
 
@@ -489,7 +491,9 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
 
     function _checkRefund(address player) private view returns (bytes4) {
         uint8 currentPhase = phase();
-        if (currentPhase == Phase.CANCELLED) return GameCancelled.selector;
+        if (currentPhase == Phase.CANCELLED) {
+            return contribution[player] != 0 ? bytes4(0) : NothingToRefund.selector;
+        }
         if (currentPhase == Phase.LAUNCHED) return AlreadyLaunched.selector;
         if (currentPhase == Phase.AWAITING_CAPTAINS) return GameNotStarted.selector;
         if (currentPhase == Phase.BUY_IN) return BuyInOpen.selector;

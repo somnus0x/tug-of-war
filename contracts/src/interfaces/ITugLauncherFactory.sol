@@ -33,8 +33,14 @@ interface ITugLauncherFactory {
     error CaptainAllocOutOfRange();
     /// @notice The captain share of vault revenue is outside its basis-point range.
     error CaptainShareOutOfRange();
-    /// @notice The wallet contribution cap is zero BNB wei.
+    /// @notice The wallet contribution cap is zero or above the factory limit.
     error InvalidWalletCap();
+    /// @notice The configured captain minimum is outside the factory deposit range.
+    error InvalidCaptainMinDeposit();
+    /// @notice Flap rejected the token name or symbol.
+    error BlockedTokenNameOrSymbol();
+    /// @notice Flap's token name screening could not return a valid result.
+    error NameScreeningUnavailable();
     /// @notice The captain minimum deposit exceeds the wallet cap in BNB wei.
     error CaptainDepositExceedsWalletCap();
     /// @notice The configured minimum raise is zero BNB wei.

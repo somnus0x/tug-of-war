@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
+uint256 constant MIN_CAPTAIN_DEPOSIT = 0.01 ether;
+uint256 constant MAX_CAPTAIN_DEPOSIT = 0.1 ether;
+uint256 constant MAX_WALLET_CAP = 10 ether;
+
 /// @notice Team IDs used by the launcher and vault.
 library Team {
     uint8 internal constant NONE = 0;

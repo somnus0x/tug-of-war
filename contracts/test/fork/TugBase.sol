@@ -71,9 +71,10 @@ abstract contract TugBase is Test {
         emit log_named_address("Portal admin", admin);
         saltFee = portal.SALT_LOCK_FEE();
 
-        vaultFactory = new TugVaultFactory();
+        address expectedFactory = vm.computeCreateAddress(address(this), uint256(vm.getNonce(address(this))) + 3);
+        vaultFactory = new TugVaultFactory(expectedFactory);
         factory = _deployLauncherFactory();
-        vaultFactory.setLauncherFactory(address(factory));
+        assertEq(vaultFactory.launcherFactory(), address(factory));
 
         vm.label(creator, "Creator");
         vm.label(blue, "Blue captain");

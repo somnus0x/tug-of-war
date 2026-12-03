@@ -24,7 +24,7 @@ contract FlapSetupTest is Test {
     }
 
     function test_VaultFactoryCreationPoliciesMatchFlapFields() public {
-        TugVaultFactory factory = new TugVaultFactory();
+        TugVaultFactory factory = new TugVaultFactory(address(this));
         FactoryPolicy[] memory policies = factory.tokenCreationPolicies();
 
         assertEq(policies.length, 2);
