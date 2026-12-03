@@ -15,10 +15,10 @@ The dependency submodules use Flap's exact commits. [Vendored Flap contracts](sr
 
 For BSC testnet fork work, copy `.env.example` to `.env` and set `BSC_TESTNET_RPC_URL` to a BSC testnet endpoint. Forge loads `.env` from `contracts/` and exposes the endpoint as `bsc_testnet`. The local build and unit tests need no RPC.
 
-To run the same fork suite against BNB Chain, pass a mainnet endpoint for that run. The scripts test stays on testnet.
+To run the contract fork suite and the mainnet deploy simulation against BNB Chain, pass a mainnet endpoint for that run. The game demo runs on testnet.
 
 ```sh
-TUG_FORK_CHAIN=bsc BSC_RPC_URL=<bnb chain rpc> forge test --no-match-path 'test/fork/Scripts*'
+TUG_FORK_CHAIN=bsc BSC_RPC_URL=<bnb chain rpc> forge test
 ```
 
 Reviewers start with the [pre-audit brief](docs/pre-audit.md).
