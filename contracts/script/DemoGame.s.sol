@@ -44,7 +44,6 @@ contract DemoGame is TugScript {
     error OvertimeTeamNotTrailing();
     error OvertimeExtensionMismatch(uint64 beforeDeadline, uint64 afterDeadline);
     error InvalidTradeRounds();
-    error ApprovalFailed();
 
     function deposits() external {
         ITugLauncher game = _game();
@@ -164,7 +163,7 @@ contract DemoGame is TugScript {
         for (uint256 i; i < players.length; ++i) {
             if (refunds[i] == 0) continue;
             _send(players[i].signer, address(game), abi.encodeCall(ITugLauncher.refund, ()), 0);
-            console2.log("Simulated refund (wei)", players[i].signer.account, refunds[i]);
+            console2.log("Simulated refund (quote units)", players[i].signer.account, refunds[i]);
         }
         for (uint256 i = 4; i < players.length; ++i) {
             Signer memory captain = players[i].signer;
@@ -202,14 +201,14 @@ contract DemoGame is TugScript {
             uint256 pending = vault.pendingRewards(player.account);
             if (pending == 0) continue;
             _send(player, address(vault), abi.encodeCall(ITugVault.claimRewards, ()), 0);
-            console2.log("Simulated staker payout (wei)", player.account, pending);
+            console2.log("Simulated staker payout (quote units)", player.account, pending);
         }
         for (uint256 i = 4; i < players.length; ++i) {
             Signer memory captain = players[i].signer;
             uint256 pending = vault.pendingCaptain(captain.account);
             if (pending != 0) {
                 _send(captain, address(vault), abi.encodeCall(ITugVault.claimCaptain, ()), 0);
-                console2.log("Simulated captain BNB payout (wei)", captain.account, pending);
+                console2.log("Simulated captain payout (quote units)", captain.account, pending);
             }
             console2.log(
                 "Simulated captain token vest end (Unix seconds)",
@@ -221,6 +220,7 @@ contract DemoGame is TugScript {
 
     function tradeAndDispatch() external {
         ITugLauncher game = _game();
+        TugScriptErrors.check(game.quoteToken() == address(0), ITugLauncher.WrongQuoteAsset.selector);
         ITugVault vault = _launchedVault(game);
         address token = game.token();
         address wrapped = TugTestnet.ROUTER.WETH();
@@ -309,11 +309,17 @@ contract DemoGame is TugScript {
     function _checkContribution(ITugLauncher game, Participant memory player, uint256 amount) private view {
         (bool ok, bytes4 reason) = game.canContribute(player.signer.account, player.team, amount);
         TugScriptErrors.check(ok, reason);
-        _requireBalance(player.signer, amount);
+        _requireQuoteBalance(game.quoteToken(), player.signer, amount);
     }
 
     function _contribute(ITugLauncher game, Participant memory player, uint256 amount) private {
-        _send(player.signer, address(game), abi.encodeCall(ITugLauncher.contribute, (player.team)), amount);
+        address asset = game.quoteToken();
+        if (asset == address(0)) {
+            _send(player.signer, address(game), abi.encodeCall(ITugLauncher.contribute, (player.team)), amount);
+        } else {
+            _approve(player.signer, IERC20(asset), address(game), amount);
+            _send(player.signer, address(game), abi.encodeCall(ITugLauncher.contributeToken, (player.team, amount)), 0);
+        }
     }
 
     function _launchedVault(ITugLauncher game) private view returns (ITugVault vault) {
@@ -337,12 +343,6 @@ contract DemoGame is TugScript {
         _approve(player.signer, token, address(vault), amount);
         _send(player.signer, address(vault), abi.encodeCall(ITugVault.stake, (amount, player.team)), 0);
         console2.log("Simulated total stake (token wei)", account, vault.stakeOf(account));
-    }
-
-    function _approve(Signer memory signer, IERC20 token, address spender, uint256 amount) private {
-        if (token.allowance(signer.account, spender) >= amount) return;
-        bytes memory result = _send(signer, address(token), abi.encodeCall(IERC20.approve, (spender, amount)), 0);
-        if (result.length != 0 && !abi.decode(result, (bool))) revert ApprovalFailed();
     }
 
     function _tradeRound(Trade memory trade) private {

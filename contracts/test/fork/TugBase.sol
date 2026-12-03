@@ -41,6 +41,7 @@ abstract contract TugBase is Test {
     address internal constant blue = address(0xA2);
     address internal constant red = address(0xA3);
     address internal constant alice = address(0xA4);
+    address internal constant royaltyReceiver = address(0xA6);
     address internal constant bob = address(0xA5);
 
     function setUp() public {
@@ -75,7 +76,7 @@ abstract contract TugBase is Test {
         captainFee = 3 * IFlapTriggerService(TRIGGER_SERVICE).getFee();
 
         address expectedFactory = vm.computeCreateAddress(address(this), uint256(vm.getNonce(address(this))) + 3);
-        vaultFactory = new TugVaultFactory(expectedFactory);
+        vaultFactory = new TugVaultFactory(expectedFactory, royaltyReceiver);
         factory = _deployLauncherFactory();
         assertEq(vaultFactory.launcherFactory(), address(factory));
 

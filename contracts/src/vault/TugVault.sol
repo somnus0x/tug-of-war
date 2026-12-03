@@ -12,16 +12,26 @@ import {DirectLaunchVaultBase} from "src/flap/DirectLaunchVaultBase.sol";
 import {ApproveAction, FieldDescriptor, VaultMethodSchema, VaultUISchema} from "src/flap/IVaultSchemas.sol";
 import {ITugLauncher} from "src/interfaces/ITugLauncher.sol";
 import {ITugVault} from "src/interfaces/ITugVault.sol";
-import {CaptainView, PlayerView, StakerView, Team, TeamPair, VaultView} from "src/interfaces/TugTypes.sol";
+import {
+    CaptainView,
+    PlayerView,
+    StakerView,
+    Team,
+    TeamPair,
+    TUG_ROYALTY_BPS,
+    TUG_VAULT_BPS,
+    VaultView
+} from "src/interfaces/TugTypes.sol";
 import {TugMath} from "src/libraries/TugMath.sol";
+import {TugQuote} from "src/libraries/TugQuote.sol";
 
-/// @notice Distributes native trading tax to the captains and to stakers on the two teams.
+/// @notice Distributes quote-asset trading tax to captains, stakers and the project royalty recipient.
 contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITugVault {
     uint256 private constant REWARD_SCALE = 1e36;
     uint256 private constant PREVIEW_STAKE = 1_000 ether;
     uint256 private constant REWARD_RELEASE_WINDOW = 1 days;
     string private constant SPLIT_DESCRIPTION =
-        "The vault receives 80% of trading tax and deflation receives 20%. Trading tax applies for 30 days after launch. Previously collected tax can still be released and claimed after that. Captains and staker pools split their shares by the final rope. Each team's staker payout releases over 24 hours. Vesting players earn first. Open staking starts earning for its team once player vesting ends. Rewards for a team with no eligible stake carry forward for that team.";
+        "After Flap's protocol fee, 80% goes to game rewards, 14% to deflation and 6% to the project royalty recipient. Trading tax applies for 30 days after launch. Previously collected tax can still be released and claimed after that. Captains and staker pools split their shares by the final rope. Each team's staker payout releases over 24 hours. Vesting players earn first. Open staking starts earning for its team once player vesting ends. Rewards for a team with no eligible stake carry forward for that team.";
 
     struct PoolSync {
         uint256 released;
@@ -36,6 +46,8 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
         uint256 balance;
         uint256 revenue;
         uint256 toCaptains;
+        uint256 royalty;
+        uint256 royaltyRemainder;
         TeamPair captainAccrued;
         PoolSync blue;
         PoolSync red;
@@ -57,6 +69,7 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
     }
 
     address private immutable _factory;
+    address public immutable royaltyReceiver;
     address public taxToken;
     address public launcher;
     uint16 private _captainShareBps;
@@ -77,23 +90,30 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
     mapping(address => uint256) private _playerRewardsClaimed;
     uint64 private _playerVestEnd;
     uint64 private _lastSync;
+    address public quoteToken;
+    uint256 private _quoteUnit;
+    uint256 private _royaltyOwed;
+    uint256 private _royaltyRemainder;
 
     error OnlyFactory();
     error OnlyLauncher();
     error InvalidVaultSetup();
 
-    constructor(address factory) {
-        if (factory == address(0)) revert InvalidVaultSetup();
+    constructor(address factory, address royaltyReceiver_) {
+        if (factory == address(0) || royaltyReceiver_ == address(0)) revert InvalidVaultSetup();
         _factory = factory;
+        royaltyReceiver = royaltyReceiver_;
         _disableInitializers();
     }
 
     /// @notice Bind this proxy to the predicted token and the launcher for this game.
-    function initialize(address token, address launcher_) external initializer {
+    function initialize(address token, address launcher_, address quoteToken_) external initializer {
         if (msg.sender != _factory) revert OnlyFactory();
         if (token == address(0) || launcher_ == address(0)) revert InvalidVaultSetup();
         taxToken = token;
         launcher = launcher_;
+        quoteToken = quoteToken_;
+        _quoteUnit = TugQuote.unit(quoteToken_);
         ITugLauncher game = ITugLauncher(launcher_);
         _captainShareBps = game.getRules().captainShareBps;
         _finalBlueShareBps = game.finalBlueShareBps();
@@ -169,7 +189,7 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
         if (rewards == 0) revert NothingToClaim();
         _owed[msg.sender] = 0;
         _playerRewardsClaimed[msg.sender] += playerRewards;
-        _payBnb(msg.sender, rewards);
+        _payQuote(msg.sender, rewards);
         emit RewardsClaimed(msg.sender, team, rewards);
     }
 
@@ -183,17 +203,40 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
         if (team == Team.BLUE) _captainClaimed.blue += amount;
         else _captainClaimed.red += amount;
 
-        _payBnb(msg.sender, amount);
+        _payQuote(msg.sender, amount);
         emit CaptainClaimed(msg.sender, team, amount);
+    }
+
+    function claimRoyalty() external nonReentrant {
+        _sync();
+        uint256 amount = _royaltyOwed;
+        if (amount == 0) revert NothingToClaim();
+        _royaltyOwed = 0;
+        _payQuote(royaltyReceiver, amount);
+        emit RoyaltyClaimed(royaltyReceiver, amount);
+    }
+
+    function recoverNative() external nonReentrant {
+        uint256 amount = address(this).balance;
+        if (quoteToken == address(0) || amount == 0) revert NothingToClaim();
+        _sendNative(royaltyReceiver, amount);
+        emit NativeRecovered(royaltyReceiver, amount);
+    }
+
+    function royaltyClaimable() external view returns (uint256 amount) {
+        (uint256 royalty,) = _royaltyFor(_quoteBalance() - _baseline);
+        return _royaltyOwed + royalty;
     }
 
     function getVault() external view returns (VaultView memory vaultView) {
         RevenueSync memory preview = _previewSync();
-        (, uint256 stakerPortion) = TugMath.split(1 ether, _captainShareBps);
+        uint256 unit = _quoteUnit;
+        (, uint256 stakerPortion) =
+            TugMath.split(unit - FixedPointMathLib.fullMulDiv(unit, TUG_ROYALTY_BPS, TUG_VAULT_BPS), _captainShareBps);
         (uint256 blue, uint256 red) = TugMath.split(stakerPortion, _finalBlueShareBps);
         TeamPair memory staked = _totalStaked;
         vaultView.teamStaked = staked;
-        vaultView.rewardPer1000NewTokensPerBnb =
+        vaultView.rewardPer1000NewTokensPerQuote =
             TeamPair(_previewOpenRate(Team.BLUE, blue, staked.blue), _previewOpenRate(Team.RED, red, staked.red));
         vaultView.captainAccrued = preview.captainAccrued;
         vaultView.captainClaimed = _captainClaimed;
@@ -277,13 +320,15 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
 
     function description() public view override returns (string memory) {
         return string.concat(
-            "Tug of War staking. Buy and sell tax are 300 and 500 bps. From vault revenue, captains receive ",
+            "Tug of War staking. Buy and sell tax are 300 and 500 bps. From game rewards, captains receive ",
             LibString.toString(_captainShareBps),
             " bps and stakers receive ",
             LibString.toString(TugMath.BPS - _captainShareBps),
             " bps. Blue's fixed rope share is ",
             LibString.toString(_finalBlueShareBps),
-            " bps. ",
+            " bps. Royalty recipient: ",
+            LibString.toHexString(royaltyReceiver),
+            ". ",
             SPLIT_DESCRIPTION
         );
     }
@@ -291,7 +336,7 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
     function vaultUISchema() public pure override returns (VaultUISchema memory schema) {
         schema.vaultType = "TugVault";
         schema.description = SPLIT_DESCRIPTION;
-        schema.methods = new VaultMethodSchema[](4);
+        schema.methods = new VaultMethodSchema[](6);
 
         VaultMethodSchema memory stakeMethod;
         stakeMethod.name = "stake";
@@ -313,22 +358,29 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
         schema.methods[1] = unstakeMethod;
 
         schema.methods[2].name = "claimRewards";
-        schema.methods[2].description = "Claim BNB staking rewards";
+        schema.methods[2].description = "Claim staking rewards in the quote asset";
         schema.methods[2].isWriteMethod = true;
         schema.methods[3].name = "claimCaptain";
-        schema.methods[3].description = "Claim the captain's BNB revenue share";
+        schema.methods[3].description = "Claim the captain's share in the quote asset";
         schema.methods[3].isWriteMethod = true;
+        schema.methods[4].name = "claimRoyalty";
+        schema.methods[4].description = "Pay the royalty to the fixed project recipient";
+        schema.methods[4].isWriteMethod = true;
+        schema.methods[5].name = "recoverNative";
+        schema.methods[5].description = "Send stray BNB to the fixed project recipient for ERC-20 games";
+        schema.methods[5].isWriteMethod = true;
     }
 
     /// @notice Version of this vault implementation for Guardian upgrades.
     function version() external pure returns (string memory) {
-        return "v2.0.0";
+        return "v3.0.0";
     }
 
     function _previewSync() private view returns (RevenueSync memory next) {
-        next.balance = address(this).balance;
+        next.balance = _quoteBalance();
         next.revenue = next.balance - _baseline;
-        (uint256 captainPart, uint256 stakerPart) = TugMath.split(next.revenue, _captainShareBps);
+        (next.royalty, next.royaltyRemainder) = _royaltyFor(next.revenue);
+        (uint256 captainPart, uint256 stakerPart) = TugMath.split(next.revenue - next.royalty, _captainShareBps);
         next.toCaptains = captainPart;
 
         (uint256 blueCaptain, uint256 redCaptain) = TugMath.split(captainPart, _finalBlueShareBps);
@@ -377,6 +429,8 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
     function _sync() private {
         RevenueSync memory next = _previewSync();
         _baseline = next.balance;
+        _royaltyOwed += next.royalty;
+        _royaltyRemainder = next.royaltyRemainder;
         _captainAccrued = next.captainAccrued;
         _lastSync = uint64(block.timestamp);
         _commitPool(_rewardPools[Team.BLUE], next.blue);
@@ -446,8 +500,26 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
         if (earned != 0) _owed[staker] += earned;
     }
 
-    function _payBnb(address to, uint256 amount) private {
+    function _royaltyFor(uint256 revenue) private view returns (uint256 royalty, uint256 remainder) {
+        // Carry fractional quote units forward so splitting receipts cannot reduce the total royalty.
+        remainder = mulmod(revenue, TUG_ROYALTY_BPS, TUG_VAULT_BPS) + _royaltyRemainder;
+        royalty = FixedPointMathLib.fullMulDiv(revenue, TUG_ROYALTY_BPS, TUG_VAULT_BPS) + remainder / TUG_VAULT_BPS;
+        remainder %= TUG_VAULT_BPS;
+    }
+
+    function _quoteBalance() private view returns (uint256) {
+        address asset = quoteToken;
+        return asset == address(0) ? address(this).balance : SafeTransferLib.balanceOf(asset, address(this));
+    }
+
+    function _payQuote(address to, uint256 amount) private {
         _baseline -= amount;
+        address asset = quoteToken;
+        if (asset == address(0)) _sendNative(to, amount);
+        else SafeTransferLib.safeTransfer(asset, to, amount);
+    }
+
+    function _sendNative(address to, uint256 amount) private {
         (bool success,) = to.call{value: amount}("");
         if (!success) revert TransferFailed();
     }

@@ -50,6 +50,8 @@ library TugScriptErrors {
         if (reason == ITugLauncher.NotTriggerFunder.selector) return "NotTriggerFunder";
         if (reason == ITugLauncher.TriggerBudgetLocked.selector) return "TriggerBudgetLocked";
         if (reason == ITugLauncher.TransferFailed.selector) return "TransferFailed";
+        if (reason == ITugLauncher.WrongQuoteAsset.selector) return "WrongQuoteAsset";
+        if (reason == ITugLauncher.InvalidTriggerPayment.selector) return "InvalidTriggerPayment";
         if (reason == ITugLauncherFactory.InvalidVaultFactory.selector) return "InvalidVaultFactory";
         if (reason == ITugLauncherFactory.InvalidCaptains.selector) return "InvalidCaptains";
         if (reason == ITugLauncherFactory.InvalidSalt.selector) return "InvalidSalt";

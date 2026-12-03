@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
+import {IERC20} from "@openzeppelin/token/ERC20/IERC20.sol";
 import {Script, console2} from "forge-std/Script.sol";
 import {ITugLauncher} from "src/interfaces/ITugLauncher.sol";
 import {ITugLauncherFactory} from "src/interfaces/ITugLauncherFactory.sol";
@@ -20,6 +21,7 @@ abstract contract TugScript is Script {
     error InvalidSigner(string variableName);
     error InsufficientBalance(address account, uint256 required, uint256 available);
     error SaltPredictionMismatch();
+    error ApprovalFailed();
 
     function _requireTestnet() internal view {
         if (block.chainid != TugTestnet.CHAIN_ID) revert WrongChain(block.chainid);
@@ -38,7 +40,11 @@ abstract contract TugScript is Script {
     }
 
     function _requireBalance(Signer memory signer, uint256 amount) internal view {
-        uint256 available = signer.account.balance;
+        _requireQuoteBalance(address(0), signer, amount);
+    }
+
+    function _requireQuoteBalance(address asset, Signer memory signer, uint256 amount) internal view {
+        uint256 available = asset == address(0) ? signer.account.balance : IERC20(asset).balanceOf(signer.account);
         if (available < amount) revert InsufficientBalance(signer.account, amount, available);
     }
 
@@ -74,16 +80,31 @@ abstract contract TugScript is Script {
 
     function _checkCaptain(ITugLauncher game, Signer memory captain, address expected, uint256 amount) internal view {
         if (captain.account != expected) TugScriptErrors.check(false, ITugLauncher.NotCaptain.selector);
-        uint256 payment = amount + game.captainTriggerFee();
+        address asset = game.quoteToken();
+        uint256 fee = game.captainTriggerFee();
+        uint256 payment = asset == address(0) ? amount + fee : amount;
         (bool ok, bytes4 reason) = game.canDepositCaptain(captain.account, payment);
         TugScriptErrors.check(ok, reason);
-        _requireBalance(captain, payment);
+        _requireQuoteBalance(asset, captain, payment);
+        if (asset != address(0)) _requireBalance(captain, fee);
     }
 
     function _deposit(ITugLauncher game, Signer memory captain, uint256 amount) internal {
-        uint256 payment = amount + game.captainTriggerFee();
-        _send(captain, address(game), abi.encodeCall(ITugLauncher.depositCaptain, ()), payment);
-        console2.log("Simulated captain deposit (wei)", captain.account, amount);
+        address asset = game.quoteToken();
+        uint256 fee = game.captainTriggerFee();
+        if (asset == address(0)) {
+            _send(captain, address(game), abi.encodeCall(ITugLauncher.depositCaptain, ()), amount + fee);
+        } else {
+            _approve(captain, IERC20(asset), address(game), amount);
+            _send(captain, address(game), abi.encodeCall(ITugLauncher.depositCaptainToken, (amount)), fee);
+        }
+        console2.log("Simulated captain deposit (quote units)", captain.account, amount);
+    }
+
+    function _approve(Signer memory signer, IERC20 token, address spender, uint256 amount) internal {
+        if (token.allowance(signer.account, spender) >= amount) return;
+        bytes memory result = _send(signer, address(token), abi.encodeCall(IERC20.approve, (spender, amount)), 0);
+        if (result.length != 0 && !abi.decode(result, (bool))) revert ApprovalFailed();
     }
 
     function _printClocks(ITugLauncher game) internal view {

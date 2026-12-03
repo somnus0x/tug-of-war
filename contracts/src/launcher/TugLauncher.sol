@@ -2,7 +2,6 @@
 pragma solidity ^0.8.26;
 
 import {Initializable} from "@openzeppelin-contracts-upgradeable/proxy/utils/Initializable.sol";
-import {IERC20} from "@openzeppelin/token/ERC20/IERC20.sol";
 import {ReentrancyGuard} from "solady/utils/ReentrancyGuard.sol";
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 
@@ -13,19 +12,21 @@ import {IStrategy} from "src/flap/IStrategy.sol";
 import {LaunchExtensionHelper} from "src/flap/LaunchExtensionHelper.sol";
 import {LauncherBase} from "src/flap/LauncherBase.sol";
 import {LauncherDescription, LauncherHelper} from "src/flap/LauncherHelper.sol";
-import {IPortalFloor} from "src/interfaces/IPortalFloor.sol";
+import {ITugLauncherFactory} from "src/interfaces/ITugLauncherFactory.sol";
 import {ITugLauncher} from "src/interfaces/ITugLauncher.sol";
 import {ITugVault} from "src/interfaces/ITugVault.sol";
 import {
     CaptainAllocView,
     GameView,
-    MAX_CAPTAIN_DEPOSIT,
     Phase,
     PlayerView,
     RulesView,
     Team,
     TeamFlags,
     TeamPair,
+    TUG_DEFLATION_BPS,
+    TUG_ROYALTY_BPS,
+    TUG_VAULT_BPS,
     TugConfig
 } from "src/interfaces/TugTypes.sol";
 import {TugMath} from "src/libraries/TugMath.sol";
@@ -41,8 +42,6 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
     uint256 private constant BASE_TOTAL = TUG_TOTAL_SUPPLY * uint256(BASE_BPS) / TugMath.BPS;
     uint16 private constant BUY_TAX_BPS = 300;
     uint16 private constant SELL_TAX_BPS = 500;
-    uint16 private constant VAULT_FEE_BPS = 8_000;
-    uint16 private constant DEFLATION_FEE_BPS = 2_000;
     uint32 private constant TAX_DURATION = 30 days;
     uint32 private constant ANTI_FARMER_DURATION = 1 days;
     uint64 private constant OVERTIME_WINDOW = 60 seconds;
@@ -95,6 +94,8 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
     uint256 private _totalTriggerBudgetWithdrawn;
     uint64 private _lastOvertimeAt;
     bool private _triggerScheduled;
+    uint256 private _captainCap;
+    uint256 private _targetRaiseWad;
 
     error InvalidSaltLockPayment();
     error DescriptionTooLong();
@@ -105,17 +106,21 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
     }
 
     /// @notice Initialize a newly deployed proxy and reserve the game's token salt.
-    function initialize(address hub, address creator_, TugConfig calldata config, address triggerService_)
-        external
-        payable
-        initializer
-        nonReentrant
-    {
+    function initialize(
+        address hub,
+        address creator_,
+        TugConfig calldata config,
+        address triggerService_,
+        uint256 captainCap,
+        uint256 targetRaiseWad
+    ) external payable initializer nonReentrant {
         _hub = hub;
         creator = creator_;
         factory = msg.sender;
         triggerService = triggerService_;
         _config = config;
+        _captainCap = captainCap;
+        _targetRaiseWad = targetRaiseWad;
         _acceptDeadline = uint64(block.timestamp) + config.acceptWindow;
 
         if (bytes(LauncherHelper.toJson(_description())).length >= 4_096) revert DescriptionTooLong();
@@ -125,10 +130,23 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
     }
 
     function depositCaptain() external payable nonReentrant {
-        uint8 team = _captainTeam(msg.sender);
+        if (_config.quoteToken != address(0)) revert WrongQuoteAsset();
         uint256 prepaid = captainTriggerFee();
-        _revertWith(_checkCaptainPayment(team, msg.value, prepaid));
-        uint256 amount = msg.value - prepaid;
+        _depositCaptain(msg.value, prepaid, prepaid);
+    }
+
+    function depositCaptainToken(uint256 amount) external payable nonReentrant {
+        if (_config.quoteToken == address(0)) revert WrongQuoteAsset();
+        uint256 prepaid = captainTriggerFee();
+        if (msg.value != prepaid) revert InvalidTriggerPayment();
+        _depositCaptain(amount, 0, prepaid);
+    }
+
+    function _depositCaptain(uint256 payment, uint256 feeInPayment, uint256 prepaid) private {
+        uint8 team = _captainTeam(msg.sender);
+        _revertWith(_checkCaptainPayment(team, payment, feeInPayment));
+        uint256 amount = payment - feeInPayment;
+        _collectQuote(amount);
 
         if (team == Team.BLUE) _captainDeposited.blue = true;
         else _captainDeposited.red = true;
@@ -157,14 +175,25 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
     }
 
     function contribute(uint8 team) external payable {
-        _revertWith(_checkContribute(msg.sender, team, msg.value));
+        if (_config.quoteToken != address(0)) revert WrongQuoteAsset();
+        _contribute(team, msg.value);
+    }
+
+    function contributeToken(uint8 team, uint256 amount) external nonReentrant {
+        if (_config.quoteToken == address(0)) revert WrongQuoteAsset();
+        _contribute(team, amount);
+    }
+
+    function _contribute(uint8 team, uint256 amount) private {
+        _revertWith(_checkContribute(msg.sender, team, amount));
+        _collectQuote(amount);
         uint16 weight = _currentWeight();
-        uint256 addedPull = TugMath.pull(msg.value, weight);
+        uint256 addedPull = TugMath.pull(amount, weight);
         TeamPair memory projected = _projectPull(team, addedPull);
         bool extend = _wouldExtend(projected);
 
-        _addContribution(msg.sender, team, msg.value, addedPull);
-        emit Contributed(msg.sender, team, msg.value, addedPull, weight, ropeBps());
+        _addContribution(msg.sender, team, amount, addedPull);
+        emit Contributed(msg.sender, team, amount, addedPull, weight, ropeBps());
         if (extend) {
             deadline += nextOvertimeExtension();
             _lastOvertimeAt = uint64(block.timestamp);
@@ -191,7 +220,9 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         _revertWith(_checkRefund(msg.sender));
         uint256 amount = contribution[msg.sender];
         contribution[msg.sender] = 0;
-        _sendBnb(msg.sender, amount);
+        address asset = _config.quoteToken;
+        if (asset == address(0)) _sendBnb(msg.sender, amount);
+        else SafeTransferLib.safeTransfer(asset, msg.sender, amount);
         emit Refunded(msg.sender, amount);
     }
 
@@ -199,7 +230,7 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         PlayerView memory player = getPlayer(msg.sender);
         _revertWith(_checkClaim(player.claimable));
         _claimed[msg.sender] = player.vested;
-        _sendTokens(msg.sender, player.claimable);
+        SafeTransferLib.safeTransfer(token, msg.sender, player.claimable);
         uint256 total = player.baseEntitlement + player.bonusEntitlement;
         uint256 base = TugMath.baseShare(player.baseEntitlement, player.vested, total)
             - TugMath.baseShare(player.baseEntitlement, player.claimed, total);
@@ -212,7 +243,7 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
 
         if (captain.team == Team.BLUE) _captainClaimed.blue = captain.vested;
         else _captainClaimed.red = captain.vested;
-        _sendTokens(msg.sender, captain.claimable);
+        SafeTransferLib.safeTransfer(token, msg.sender, captain.claimable);
         emit CaptainVested(msg.sender, captain.claimable);
     }
 
@@ -329,8 +360,9 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
     function getRules() external view returns (RulesView memory rules) {
         rules.buyTaxBps = BUY_TAX_BPS;
         rules.sellTaxBps = SELL_TAX_BPS;
-        rules.vaultFeeBps = VAULT_FEE_BPS;
-        rules.deflationFeeBps = DEFLATION_FEE_BPS;
+        rules.vaultFeeBps = TUG_VAULT_BPS;
+        rules.deflationFeeBps = TUG_DEFLATION_BPS;
+        rules.royaltyBps = TUG_ROYALTY_BPS;
         rules.captainShareBps = _config.captainShareBps;
         rules.poolAllocBps = TUG_POOL_BPS;
         rules.baseAllocBps = BASE_BPS;
@@ -372,7 +404,7 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
 
     function captainDepositCap() public view returns (uint256) {
         uint256 cap = _config.walletCap;
-        return cap < MAX_CAPTAIN_DEPOSIT ? cap : MAX_CAPTAIN_DEPOSIT;
+        return cap < _captainCap ? cap : _captainCap;
     }
 
     function captainVestDuration() external view returns (uint64) {
@@ -389,7 +421,8 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
 
     function canDepositCaptain(address captain, uint256 amount) external view returns (bool ok, bytes4 reason) {
         try IFlapTriggerService(triggerService).getFee() returns (uint256 fee) {
-            reason = _checkCaptainPayment(_captainTeam(captain), amount, fee * REQUESTS_PER_CAPTAIN);
+            uint256 feeInPayment = _config.quoteToken == address(0) ? fee * REQUESTS_PER_CAPTAIN : 0;
+            reason = _checkCaptainPayment(_captainTeam(captain), amount, feeInPayment);
         } catch {
             reason = TriggerFeeUnavailable.selector;
         }
@@ -485,6 +518,10 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         return team == Team.BLUE ? _captainDeposited.blue : _captainDeposited.red;
     }
 
+    function quoteToken() external view returns (address) {
+        return _config.quoteToken;
+    }
+
     function minRaise() external view returns (uint256) {
         return _config.minRaise;
     }
@@ -498,7 +535,7 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         uint256 amount = value - fee;
         if (amount < _config.captainMinDeposit) return BelowCaptainMinimum.selector;
         if (amount > _config.walletCap) return WalletCapExceeded.selector;
-        if (amount > MAX_CAPTAIN_DEPOSIT) return CaptainDepositCapExceeded.selector;
+        if (amount > _captainCap) return CaptainDepositCapExceeded.selector;
         return bytes4(0);
     }
 
@@ -558,25 +595,7 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
     }
 
     function _checkPortalFloor() private view returns (bytes4) {
-        IPortalFloor portalFloor = IPortalFloor(_hub);
-        uint256 price;
-        try portalFloor.launchQuoteConfig(LAUNCH_KIND, address(0)) returns (bool enabled, uint256 quotePriceUsd) {
-            if (!enabled || quotePriceUsd == 0) return CreationFloorUnavailable.selector;
-            price = quotePriceUsd;
-        } catch {
-            return CreationFloorUnavailable.selector;
-        }
-
-        IPortalFloor.GraduationFloorParams memory params = IPortalFloor.GraduationFloorParams(
-            address(0), price, raised, TUG_POOL_TOKEN, TUG_TOTAL_SUPPLY, _config.vaultFactory
-        );
-        try portalFloor.graduationFloorV2ForLauncher(params, address(this)) returns (
-            IPortalFloor.GraduationFloorResultV2 memory floor
-        ) {
-            return floor.meetsCreateFloor ? bytes4(0) : BelowCreationFloor.selector;
-        } catch {
-            return CreationFloorUnavailable.selector;
-        }
+        return ITugLauncherFactory(factory).checkLaunchFloor(_config.quoteToken, raised);
     }
 
     function _launch() private {
@@ -587,7 +606,11 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         Distribution memory distribution =
             Distribution(DistributionTarget.EXPLICIT, address(this), uint128(RESERVE), "");
         IPortalTypes.CreatorBuyParams memory creatorBuy;
-        (token, pool) = IPortal(_hub).launchTaxTokenV2{value: raised}(_buildParams(), distribution, creatorBuy);
+        address asset = _config.quoteToken;
+        if (asset != address(0)) SafeTransferLib.safeApprove(asset, _hub, raised);
+        (token, pool) = IPortal(_hub).launchTaxTokenV2{value: asset == address(0) ? raised : 0}(
+            _buildParams(), distribution, creatorBuy
+        );
         if (!_distributionInitialized) revert InvalidDistribution();
         (vault,) = IPortal(_hub).getLaunchVault(token);
         launching = false;
@@ -629,6 +652,7 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         params.meta = _config.meta;
         params.totalSupply = TUG_TOTAL_SUPPLY;
         params.salt = _config.salt;
+        params.quoteToken = _config.quoteToken;
         params.poolQuote = raised;
         params.poolToken = TUG_POOL_TOKEN;
         params.buyTaxRate = BUY_TAX_BPS;
@@ -644,16 +668,17 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         fees = new IPortalTypes.FeeConfig[](2);
         fees[0] = IPortalTypes.FeeConfig(
             IPortalTypes.FeeSlotType.VAULT,
-            VAULT_FEE_BPS,
+            TUG_VAULT_BPS,
             abi.encode(IPortalTypes.FeeConfigVault(_config.vaultFactory, abi.encode(address(this))))
         );
-        fees[1] = IPortalTypes.FeeConfig(IPortalTypes.FeeSlotType.DEFLATION, DEFLATION_FEE_BPS, "");
+        fees[1] = IPortalTypes.FeeConfig(IPortalTypes.FeeSlotType.DEFLATION, TUG_DEFLATION_BPS, "");
     }
 
     function _description() internal view override returns (LauncherDescription memory description_) {
         description_.name = _config.name;
         description_.symbol = _config.symbol;
-        description_.targetRaise = _config.minRaise;
+        description_.quoteToken = _config.quoteToken;
+        description_.targetRaise = _targetRaiseWad;
         description_.poolTokenRatio = 0.5 ether;
         description_.titleEn = "Tug of War";
         description_.titleZh = unicode"拔河";
@@ -724,11 +749,14 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         if (!sent) revert TransferFailed();
     }
 
-    function _sendTokens(address to, uint256 amount) private {
-        (bool sent, bytes memory result) = token.call(abi.encodeCall(IERC20.transfer, (to, amount)));
-        if (!sent || (result.length != 0 && (result.length != 32 || uint256(bytes32(result)) != 1))) {
-            revert TransferFailed();
-        }
+    function _collectQuote(uint256 amount) private {
+        address asset = _config.quoteToken;
+        if (asset == address(0)) return;
+        uint256 balance = SafeTransferLib.balanceOf(asset, address(this));
+        if (
+            !SafeTransferLib.trySafeTransferFrom(asset, msg.sender, address(this), amount)
+                || SafeTransferLib.balanceOf(asset, address(this)) != balance + amount
+        ) revert TransferFailed();
     }
 
     function _revertWith(bytes4 reason) private pure {

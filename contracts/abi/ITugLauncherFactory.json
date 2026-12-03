@@ -1,6 +1,30 @@
 [
   {
     "type": "function",
+    "name": "checkLaunchFloor",
+    "inputs": [
+      {
+        "name": "quoteToken",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "reason",
+        "type": "bytes4",
+        "internalType": "bytes4"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "defaultConfig",
     "inputs": [],
     "outputs": [
@@ -98,6 +122,11 @@
             "name": "playerVestDuration",
             "type": "uint64",
             "internalType": "uint64"
+          },
+          {
+            "name": "quoteToken",
+            "type": "address",
+            "internalType": "address"
           }
         ]
       }
@@ -202,6 +231,11 @@
             "name": "playerVestDuration",
             "type": "uint64",
             "internalType": "uint64"
+          },
+          {
+            "name": "quoteToken",
+            "type": "address",
+            "internalType": "address"
           }
         ]
       }
@@ -527,6 +561,57 @@
   },
   {
     "type": "function",
+    "name": "quoteLimits",
+    "inputs": [
+      {
+        "name": "quoteToken",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct QuoteLimits",
+        "components": [
+          {
+            "name": "minRaiseFloor",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "captainMinDeposit",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "captainDepositCap",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "walletCap",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "unit",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "available",
+            "type": "bool",
+            "internalType": "bool"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "tokenImplementation",
     "inputs": [],
     "outputs": [
@@ -636,6 +721,11 @@
             "name": "playerVestDuration",
             "type": "uint64",
             "internalType": "uint64"
+          },
+          {
+            "name": "quoteToken",
+            "type": "address",
+            "internalType": "address"
           }
         ]
       }

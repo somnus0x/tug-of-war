@@ -42,8 +42,9 @@ contract Deploy is TugScript {
         Signer memory deployer = _signer("DEPLOYER_PRIVATE_KEY");
         address guardian = LaunchVaultAddresses.guardian();
         address expectedFactory = vm.computeCreateAddress(deployer.account, uint256(vm.getNonce(deployer.account)) + 3);
+        address royaltyReceiver = vm.envAddress("TEAM_ROYALTY_RECEIVER");
         vm.startBroadcast(deployer.key);
-        deployed.vaultFactory = new TugVaultFactory(expectedFactory);
+        deployed.vaultFactory = new TugVaultFactory(expectedFactory, royaltyReceiver);
         deployed.launcherImplementation = new TugLauncher();
         deployed.launcherBeacon = new UpgradeableBeacon(expectedFactory, address(deployed.launcherImplementation));
         deployed.launcherFactory = new TugLauncherFactory(
@@ -85,6 +86,7 @@ contract Deploy is TugScript {
         vm.serializeAddress(object, "deployer", deployer);
         vm.serializeAddress(object, "launcherFactory", address(deployed.launcherFactory));
         vm.serializeAddress(object, "vaultFactory", address(deployed.vaultFactory));
+        vm.serializeAddress(object, "royaltyReceiver", deployed.vaultFactory.royaltyReceiver());
         vm.serializeAddress(object, "launcherBeacon", address(deployed.launcherBeacon));
         vm.serializeAddress(object, "vaultBeacon", address(vaultBeacon));
         vm.serializeAddress(object, "launcherImplementation", address(deployed.launcherImplementation));
