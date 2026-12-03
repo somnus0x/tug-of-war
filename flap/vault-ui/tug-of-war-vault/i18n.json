@@ -42,7 +42,7 @@
     "hints.approve": "First let the vault move this amount of your tokens, then stake.",
     "hints.unstake": "Your earned rewards stay claimable after you unstake.",
     "states.connect": "Connect a wallet to stake and claim.",
-    "states.wrongNetwork": "Switch to the vault's network to continue.",
+    "states.wrongNetwork": "Wrong network. Switch to the vault's network to continue.",
     "states.loading": "Loading your stake…",
     "states.enterAmount": "Enter an amount.",
     "states.overBalance": "That's more than you have in your wallet.",

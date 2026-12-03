@@ -53,6 +53,58 @@ function Stat({ label, value, color }: { label: string; value: ReactNode; color?
   );
 }
 
+// Pixel tug scene: crew sprites (hat + pull/hold) as in the web app's scene, 12x14 cells.
+type Side = "blue" | "red";
+type Cell = { x: number; y: number; w: number; fill: string };
+const HAT_ROWS = { blue: ["..hhh.......", ".hhhhhdd...."], red: ["...dd.......", ".hhhhh......"] };
+const BODY_ROWS = [".sssss......", ".sssks......", "..sss.......", "..hhhh......", "..hhhhhsss..", "...hhhh.....", "...hhhh.....", "...pppp....."];
+const LEG_ROWS = {
+  pull: ["...pp.ppp...", "..pp....pp..", "..pp.....pp.", ".bbb.....bbb"],
+  hold: ["...pp.pp....", "...pp.pp....", "...pp.pp....", "..bbb.bbb..."],
+};
+const cells = (side: Side, pull: boolean): Cell[] =>
+  [...(side === "blue" ? HAT_ROWS.blue : HAT_ROWS.red), ...BODY_ROWS, ...(pull ? LEG_ROWS.pull : LEG_ROWS.hold)].flatMap((row, y) => {
+    const out: Cell[] = [];
+    for (let x = 0; x < row.length;) {
+      const ch = row.charAt(x);
+      let w = 1;
+      while (row.charAt(x + w) === ch) w++;
+      const fill = ch === "h" ? (side === "blue" ? C.blue : C.red) : ch === "d" ? (side === "blue" ? "#2350b8" : "#a8243a")
+        : ch === "s" ? C.cream : ch === "p" ? "#a197cf" : ch === "k" || ch === "b" ? C.ground : null;
+      if (fill) out.push({ x, y, w, fill });
+      x += w;
+    }
+    return out;
+  });
+const SPRITES = { bluePull: cells("blue", true), blueHold: cells("blue", false), redPull: cells("red", true), redHold: cells("red", false) };
+
+function Tugger({ side, pull, px, left }: { side: Side; pull: boolean; px: number; left: number }) {
+  const sprite = side === "blue" ? (pull ? SPRITES.bluePull : SPRITES.blueHold) : pull ? SPRITES.redPull : SPRITES.redHold;
+  return (
+    <svg viewBox="0 0 12 14" width={12 * px} height={14 * px} shapeRendering="crispEdges" aria-hidden="true"
+      style={{ position: "absolute", left, bottom: 0, transform: side === "red" ? "scaleX(-1)" : undefined }}>
+      {sprite.map(c => <rect key={`${c.x}-${c.y}`} x={c.x} y={c.y} width={c.w} height={1} fill={c.fill} />)}
+    </svg>
+  );
+}
+
+function TugScene({ blue, label, crew, px }: { blue: number; label: string; crew: readonly [number, number]; px: number }) {
+  const step = 9 * px;
+  const reach = Math.max(crew[0], crew[1]) * step + 2 * px;
+  return (
+    <div role="meter" aria-valuenow={blue} aria-valuemin={0} aria-valuemax={100} aria-label={label}
+      style={{ position: "relative", boxSizing: "content-box", height: 17 * px, border: `3px solid ${C.cream}`, background: C.ground, overflow: "hidden" }}>
+      <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 2 * px, background: C.line }} />
+      <div style={{ position: "absolute", bottom: 2 * px, height: 14 * px, left: `clamp(${reach}px, ${85 - blue * 0.7}%, calc(100% - ${reach}px))`, transition: "left 600ms ease" }}>
+        <div style={{ position: "absolute", left: -2000, width: 4000, top: 6 * px, height: Math.max(2, Math.round(px * 0.75)), background: C.gold, boxShadow: `0 ${Math.max(1, Math.round(px / 3))}px 0 #c99412` }} />
+        <div style={{ position: "absolute", left: -px, top: 3 * px, width: 2 * px, height: 6 * px, background: C.lime }} />
+        {Array.from({ length: crew[0] }, (_, i) => <Tugger key={`b${i}`} side="blue" pull={false} px={px} left={-12 * px - i * step} />)}
+        {Array.from({ length: crew[1] }, (_, i) => <Tugger key={`r${i}`} side="red" pull={false} px={px} left={i * step} />)}
+      </div>
+    </div>
+  );
+}
+
 export default function TugOfWarVault(_props: VaultComponentProps) {
   const sdk = useFlapSdk();
   const { context, i18n, wallet } = sdk;
@@ -120,7 +172,7 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
   const limit = mode === "stake" ? staker?.tokenBalance ?? 0n : staker?.staked ?? 0n;
   const needsApproval = mode === "stake" && parsed > 0n && (staker?.allowance ?? 0n) < parsed;
 
-  const blocked = !validVault ? t("errors.binding") : !user || !wallet.isConnected ? t("states.connect") : wallet.isWrongNetwork ? t("states.wrongNetwork") : !stageOpen ? t("states.closed") : !staker ? t("states.loading") : null;
+  const blocked = wallet.isConnected && wallet.isWrongNetwork ? t("states.wrongNetwork") : !validVault ? t("errors.binding") : !user || !wallet.isConnected ? t("states.connect") : !stageOpen ? t("states.closed") : !staker ? t("states.loading") : null;
   const amountProblem = parsed === 0n ? t("states.enterAmount") : parsed > limit ? (mode === "stake" ? t("states.overBalance") : t("states.overStake")) : null;
 
   async function run(kind: Exclude<Busy, null>, action: () => Promise<`0x${string}`>, done: string) {
@@ -188,10 +240,7 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
             <span style={{ color: C.red }}>{amt(vault?.teamStaked.red, 0)} {t("team.red")}</span>
           </div>
           {totalStaked > 0n ? (
-            <div role="meter" aria-label={t("sections.pools")} aria-valuenow={stakeBlueBps / 100} aria-valuemin={0} aria-valuemax={100}
-              style={{ height: 20, border: `3px solid ${C.cream}`, background: C.red, display: "flex" }}>
-              <div style={{ width: `${stakeBlueBps / 100}%`, background: C.blue }} />
-            </div>
+            <TugScene blue={stakeBlueBps / 100} label={t("sections.pools")} crew={[3, 3]} px={4} />
           ) : (
             <div style={{ height: 20, border: `3px solid ${C.line}`, background: C.ground, display: "grid", placeItems: "center", fontSize: 12, color: C.soft }}>{t("pools.empty")}</div>
           )}

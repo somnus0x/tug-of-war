@@ -155,7 +155,78 @@ function Datum({ label, children }: { label: string; children: ReactNode }) {
   return <div style={{ minWidth: 0 }}><dt style={muted}>{label}</dt><dd style={{ margin: "2px 0 0", overflowWrap: "anywhere" }}>{children}</dd></div>;
 }
 
-function Rope({ blueBps, label }: { blueBps: number; label: string }) {
+// Pixel tug scene: crew sprites (hat + pull/hold) as in the web app's scene, 12x14 cells.
+type Side = "blue" | "red";
+type Cell = { x: number; y: number; w: number; fill: string };
+const HAT_ROWS = { blue: ["..hhh.......", ".hhhhhdd...."], red: ["...dd.......", ".hhhhh......"] };
+const BODY_ROWS = [".sssss......", ".sssks......", "..sss.......", "..hhhh......", "..hhhhhsss..", "...hhhh.....", "...hhhh.....", "...pppp....."];
+const LEG_ROWS = {
+  pull: ["...pp.ppp...", "..pp....pp..", "..pp.....pp.", ".bbb.....bbb"],
+  hold: ["...pp.pp....", "...pp.pp....", "...pp.pp....", "..bbb.bbb..."],
+};
+const cells = (side: Side, pull: boolean): Cell[] =>
+  [...(side === "blue" ? HAT_ROWS.blue : HAT_ROWS.red), ...BODY_ROWS, ...(pull ? LEG_ROWS.pull : LEG_ROWS.hold)].flatMap((row, y) => {
+    const out: Cell[] = [];
+    for (let x = 0; x < row.length;) {
+      const ch = row.charAt(x);
+      let w = 1;
+      while (row.charAt(x + w) === ch) w++;
+      const fill = ch === "h" ? (side === "blue" ? C.blue : C.red) : ch === "d" ? (side === "blue" ? "#2350b8" : "#a8243a")
+        : ch === "s" ? C.cream : ch === "p" ? "#a197cf" : ch === "k" || ch === "b" ? C.ground : null;
+      if (fill) out.push({ x, y, w, fill });
+      x += w;
+    }
+    return out;
+  });
+const SPRITES = { bluePull: cells("blue", true), blueHold: cells("blue", false), redPull: cells("red", true), redHold: cells("red", false) };
+
+function Tugger({ side, pull, px, left }: { side: Side; pull: boolean; px: number; left: number }) {
+  const sprite = side === "blue" ? (pull ? SPRITES.bluePull : SPRITES.blueHold) : pull ? SPRITES.redPull : SPRITES.redHold;
+  return (
+    <svg viewBox="0 0 12 14" width={12 * px} height={14 * px} shapeRendering="crispEdges" aria-hidden="true"
+      style={{ position: "absolute", left, bottom: 0, transform: side === "red" ? "scaleX(-1)" : undefined }}>
+      {sprite.map(c => <rect key={`${c.x}-${c.y}`} x={c.x} y={c.y} width={c.w} height={1} fill={c.fill} />)}
+    </svg>
+  );
+}
+
+function useFrames(on: boolean, ms: number) {
+  const [n, setN] = useState<number | null>(null);
+  useEffect(() => {
+    if (!on || typeof requestAnimationFrame !== "function") { setN(null); return; }
+    let id = requestAnimationFrame(function loop(t: number) { setN(Math.floor(t / ms)); id = requestAnimationFrame(loop); });
+    return () => cancelAnimationFrame(id);
+  }, [on, ms]);
+  return on ? n : null;
+}
+
+function useTugFrame(live: boolean) {
+  const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const n = useFrames(live && !still, 450);
+  return n === null ? null : n % 2;
+}
+
+function TugScene({ blue, label, live, crew, px }: { blue: number; label: string; live: boolean; crew: readonly [number, number]; px: number }) {
+  const frame = useTugFrame(live);
+  const step = 9 * px;
+  const reach = Math.max(crew[0], crew[1]) * step + 2 * px;
+  const shift = frame === null ? 0 : (frame === 1 ? 2 : -2) - ((blue - 50) / 50) * 3;
+  return (
+    <div role="meter" aria-valuenow={blue} aria-valuemin={0} aria-valuemax={100} aria-label={label}
+      style={{ position: "relative", boxSizing: "content-box", height: 17 * px, border: `3px solid ${C.cream}`, background: C.ground, overflow: "hidden" }}>
+      <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 2 * px, background: C.line }} />
+      <div style={{ position: "absolute", bottom: 2 * px, height: 14 * px, left: `clamp(${reach}px, ${85 - blue * 0.7}%, calc(100% - ${reach}px))`,
+        transform: `translateX(${shift}px)`, transition: "left 600ms ease, transform 200ms ease" }}>
+        <div style={{ position: "absolute", left: -2000, width: 4000, insetBlockStart: 6 * px, height: Math.max(2, Math.round(px * 0.75)), background: C.gold, boxShadow: `0 ${Math.max(1, Math.round(px / 3))}px 0 #c99412` }} />
+        <div style={{ position: "absolute", left: -px, insetBlockStart: 3 * px, width: 2 * px, height: 6 * px, background: C.lime }} />
+        {Array.from({ length: crew[0] }, (_, i) => <Tugger key={`b${i}`} side="blue" pull={frame === 1} px={px} left={-12 * px - i * step} />)}
+        {Array.from({ length: crew[1] }, (_, i) => <Tugger key={`r${i}`} side="red" pull={frame === 0} px={px} left={i * step} />)}
+      </div>
+    </div>
+  );
+}
+
+function Rope({ blueBps, label, live }: { blueBps: number; label: string; live: boolean }) {
   const blue = Math.max(0, Math.min(10000, blueBps)) / 100;
   return (
     <div style={{ display: "grid", gap: 8 }}>
@@ -164,11 +235,7 @@ function Rope({ blueBps, label }: { blueBps: number; label: string }) {
         <span style={{ ...muted, alignSelf: "center" }}>{label}</span>
         <span style={{ color: C.red }}>{(100 - blue).toFixed(1)}% RED</span>
       </div>
-      <div role="meter" aria-label={label} aria-valuenow={blue} aria-valuemin={0} aria-valuemax={100}
-        style={{ position: "relative", height: 24, border: `3px solid ${C.cream}`, background: C.red, display: "flex" }}>
-        <div style={{ width: `${blue}%`, background: C.blue }} />
-        <div style={{ position: "absolute", left: `calc(${blue}% - 7px)`, insetBlockStart: -9, width: 14, height: 36, background: C.lime }} />
-      </div>
+      <TugScene blue={blue} label={label} live={live} crew={[3, 3]} px={4} />
     </div>
   );
 }
@@ -392,6 +459,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
   const lock = useRef(false);
 
   const phase = s?.phase ?? null;
+  const ticking = useFrames(phase === PHASE.buyIn, 1000) !== null;
   const raised = units(s?.raised), minRaise = units(s?.minRaise), deadline = units(s?.deadline);
   const launched = s?.launched === true || phase === PHASE.launched;
   const ropeRaw = units(launched ? s?.finalBlueShareBps : s?.ropeBps);
@@ -405,10 +473,12 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
   const waiting = recovering(receipt);
   const captainTeam = same(account, s?.captainBlue) ? "1" : same(account, s?.captainRed) ? "2" : null;
   const depositWei = parseBnb(amount);
-  // Time left as of this render. The host refreshes the snapshot, which re-renders this.
+  // Time left as of this render. Minutes until the first tick, then re-rendered every second during the buy-in.
   const left = deadline !== null ? Number(deadline) - Math.floor(Date.now() / 1000) : null;
+  const pad = (n: number) => Math.floor(n).toString().padStart(2, "0");
   const clock = phase === PHASE.buyIn && left !== null && left > 0
-    ? m.timeLeft.replace("{t}", left >= 3600 ? `${Math.floor(left / 3600)}h ${Math.floor((left % 3600) / 60)}m` : `${Math.max(1, Math.ceil(left / 60))}m`) : null;
+    ? m.timeLeft.replace("{t}", ticking ? `${left >= 3600 ? `${pad(left / 3600)}:` : ""}${pad((left % 3600) / 60)}:${pad(left % 60)}`
+      : left >= 3600 ? `${Math.floor(left / 3600)}h ${Math.floor((left % 3600) / 60)}m` : `${Math.max(1, Math.ceil(left / 60))}m`) : null;
   const phaseName: Record<string, string> = { "0": m.phase0, "1": m.phase1, "2": m.phase2, "3": m.phase3, "4": m.phase4, "5": m.phase5 };
   const appPath = launcherAddress && addressPattern.test(launcherAddress) && ours(identity) ? `/apps/${APP_SLUG}/game/${launcherAddress.toLowerCase()}` : null;
   const progress = raised !== null && minRaise !== null && minRaise > 0n ? Math.min(100, Number((raised * 10000n) / minRaise) / 100) : null;
@@ -493,7 +563,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
                 </span>
               </div>
               {progress !== null && <p style={muted}>{m.raisedOf.replace("{min}", bnb(minRaise, "—"))} · {progress.toFixed(1)}%</p>}
-              {ropeRaw !== null ? <Rope blueBps={Number(ropeRaw)} label={launched ? m.finalRope : m.liveRope} /> : <p style={muted}>{m.ropeUnavailable}</p>}
+              {ropeRaw !== null ? <Rope blueBps={Number(ropeRaw)} label={launched ? m.finalRope : m.liveRope} live={phase === PHASE.buyIn} /> : <p style={muted}>{m.ropeUnavailable}</p>}
               {!s && <p role="status" style={muted}>{m.noData}</p>}
             </div>
 

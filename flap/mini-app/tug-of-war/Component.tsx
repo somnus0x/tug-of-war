@@ -116,7 +116,75 @@ function Field({ label, hint, value, onChange, placeholder }: { label: string; h
   );
 }
 
-function Rope({ blueBps, label }: { blueBps: number; label: string }) {
+// Pixel tug scene: crew sprites (hat + pull/hold) as in the web app's scene, 12x14 cells.
+type Side = "blue" | "red";
+type Cell = { x: number; y: number; w: number; fill: string };
+const HAT_ROWS = { blue: ["..hhh.......", ".hhhhhdd...."], red: ["...dd.......", ".hhhhh......"] };
+const BODY_ROWS = [".sssss......", ".sssks......", "..sss.......", "..hhhh......", "..hhhhhsss..", "...hhhh.....", "...hhhh.....", "...pppp....."];
+const LEG_ROWS = {
+  pull: ["...pp.ppp...", "..pp....pp..", "..pp.....pp.", ".bbb.....bbb"],
+  hold: ["...pp.pp....", "...pp.pp....", "...pp.pp....", "..bbb.bbb..."],
+};
+const cells = (side: Side, pull: boolean): Cell[] =>
+  [...(side === "blue" ? HAT_ROWS.blue : HAT_ROWS.red), ...BODY_ROWS, ...(pull ? LEG_ROWS.pull : LEG_ROWS.hold)].flatMap((row, y) => {
+    const out: Cell[] = [];
+    for (let x = 0; x < row.length;) {
+      const ch = row.charAt(x);
+      let w = 1;
+      while (row.charAt(x + w) === ch) w++;
+      const fill = ch === "h" ? (side === "blue" ? C.blue : C.red) : ch === "d" ? (side === "blue" ? "#2350b8" : "#a8243a")
+        : ch === "s" ? C.cream : ch === "p" ? "#a197cf" : ch === "k" || ch === "b" ? C.ground : null;
+      if (fill) out.push({ x, y, w, fill });
+      x += w;
+    }
+    return out;
+  });
+const SPRITES = { bluePull: cells("blue", true), blueHold: cells("blue", false), redPull: cells("red", true), redHold: cells("red", false) };
+
+function Tugger({ side, pull, px, left }: { side: Side; pull: boolean; px: number; left: number }) {
+  const sprite = side === "blue" ? (pull ? SPRITES.bluePull : SPRITES.blueHold) : pull ? SPRITES.redPull : SPRITES.redHold;
+  return (
+    <svg viewBox="0 0 12 14" width={12 * px} height={14 * px} shapeRendering="crispEdges" aria-hidden="true"
+      style={{ position: "absolute", left, bottom: 0, transform: side === "red" ? "scaleX(-1)" : undefined }}>
+      {sprite.map(c => <rect key={`${c.x}-${c.y}`} x={c.x} y={c.y} width={c.w} height={1} fill={c.fill} />)}
+    </svg>
+  );
+}
+
+function useTugFrame(live: boolean) {
+  const [frame, setFrame] = useState<number | null>(null);
+  useEffect(() => {
+    if (!live || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches)) { setFrame(null); return; }
+    setFrame(0);
+    const id = setInterval(() => setFrame(f => (f === 1 ? 0 : 1)), 450);
+    return () => clearInterval(id);
+  }, [live]);
+  return live ? frame : null;
+}
+
+function TugScene({ blue, label, live, crew, px }: { blue: number; label: string; live: boolean; crew: readonly [number, number]; px: number }) {
+  const frame = useTugFrame(live);
+  const step = 9 * px;
+  const reach = Math.max(crew[0], crew[1]) * step + 2 * px;
+  const shift = frame === null ? 0 : (frame === 1 ? 2 : -2) - ((blue - 50) / 50) * 3;
+  return (
+    <div role="meter" aria-valuenow={blue} aria-valuemin={0} aria-valuemax={100} aria-label={label}
+      style={{ position: "relative", boxSizing: "content-box", height: 17 * px, border: `3px solid ${C.cream}`, background: C.ground, overflow: "hidden" }}>
+      <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 2 * px, background: C.line }} />
+      <div style={{ position: "absolute", bottom: 2 * px, height: 14 * px, left: `clamp(${reach}px, ${85 - blue * 0.7}%, calc(100% - ${reach}px))`,
+        transform: `translateX(${shift}px)`, transition: "left 600ms ease, transform 200ms ease" }}>
+        <div style={{ position: "absolute", left: -2000, width: 4000, top: 6 * px, height: Math.max(2, Math.round(px * 0.75)), background: C.gold, boxShadow: `0 ${Math.max(1, Math.round(px / 3))}px 0 #c99412` }} />
+        <div style={{ position: "absolute", left: -px, top: 3 * px, width: 2 * px, height: 6 * px, background: C.lime }} />
+        {Array.from({ length: crew[0] }, (_, i) => <Tugger key={`b${i}`} side="blue" pull={frame === 1} px={px} left={-12 * px - i * step} />)}
+        {Array.from({ length: crew[1] }, (_, i) => <Tugger key={`r${i}`} side="red" pull={frame === 0} px={px} left={i * step} />)}
+      </div>
+    </div>
+  );
+}
+
+const crewOf = (n: bigint) => Number(n > 4n ? 4n : n < 1n ? 1n : n);
+
+function Rope({ blueBps, label, live = false, crew = [3, 3], px = 4 }: { blueBps: number; label: string; live?: boolean; crew?: readonly [number, number]; px?: number }) {
   const b = Math.max(0, Math.min(10000, blueBps)) / 100;
   return (
     <div style={{ display: "grid", gap: 8 }}>
@@ -125,23 +193,7 @@ function Rope({ blueBps, label }: { blueBps: number; label: string }) {
         <span style={{ color: C.soft, fontSize: 13 }}>{label}</span>
         <span style={{ color: C.red }}>{(100 - b).toFixed(1)}% RED</span>
       </div>
-      <div role="meter" aria-valuenow={b} aria-valuemin={0} aria-valuemax={100} aria-label={label}
-        style={{ position: "relative", height: 26, border: `3px solid ${C.cream}`, background: C.red, display: "flex" }}>
-        <div style={{ width: `${b}%`, background: C.blue, transition: "width 600ms ease" }} />
-        <div style={{ position: "absolute", left: `calc(${b}% - 7px)`, top: -10, width: 14, height: 40, background: C.lime, transition: "left 600ms ease" }} />
-      </div>
-    </div>
-  );
-}
-
-function Crew({ count, color }: { count: bigint; color: string }) {
-  const n = Number(count > 12n ? 12n : count);
-  return (
-    <div style={{ display: "flex", gap: 4, flexWrap: "wrap", minHeight: 22 }}>
-      {Array.from({ length: n }, (_, i) => (
-        <span key={i} style={{ width: 14, height: 22, background: color, boxShadow: "inset 0 -6px 0 rgba(0,0,0,.35)" }} />
-      ))}
-      {count > 12n && <span style={{ color: C.soft, fontSize: 12, alignSelf: "end" }}>+{(count - 12n).toString()}</span>}
+      <TugScene blue={b} label={label} live={live} crew={crew} px={px} />
     </div>
   );
 }
@@ -224,7 +276,7 @@ function Home({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
               <strong style={{ fontSize: 18 }}>{g.config.name} <span style={{ color: C.soft }}>· {g.config.symbol}</span></strong>
               <span style={{ color: final ? C.lime : g.phase === PHASE.refunding || g.phase === PHASE.cancelled ? C.red : C.gold, fontSize: 13 }}>{phaseName(g.phase)}</span>
             </div>
-            <Rope blueBps={final ? g.finalBlueShareBps : g.ropeBps} label={`${bnb(g.raised)} / ${bnb(g.config.minRaise)}`} />
+            <Rope blueBps={final ? g.finalBlueShareBps : g.ropeBps} label={`${bnb(g.raised)} / ${bnb(g.config.minRaise)}`} live={g.phase === PHASE.buyIn} crew={[2, 2]} px={2.5} />
           </button>
         );
       })}
@@ -287,12 +339,12 @@ function GamePage({ sdk, launcher, go }: { sdk: Sdk; launcher: Address; go: (p: 
           <strong style={{ fontSize: 22 }}>{game.config.name} <span style={{ color: C.soft }}>· {game.config.symbol}</span></strong>
           <span style={{ color: C.gold }}>{t(phaseKey(game.phase))}{clock ? ` · ${clock}` : ""}</span>
         </div>
-        <Rope blueBps={launched ? game.finalBlueShareBps : game.ropeBps} label={launched ? t("finalRope") : t("liveRope")} />
+        <Rope blueBps={launched ? game.finalBlueShareBps : game.ropeBps} label={launched ? t("finalRope") : t("liveRope")} live={game.phase === PHASE.buyIn}
+          crew={[crewOf(game.playersByTeam.blue), crewOf(game.playersByTeam.red)]} px={3} />
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
           {([[BLUE, C.blue, "blue"], [RED, C.red, "red"]] as const).map(([team, color, key]) => (
             <div key={team} style={{ borderLeft: `6px solid ${color}`, paddingLeft: 12, display: "grid", gap: 6 }}>
               <strong style={{ color }}>{t(key)}</strong>
-              <Crew count={game.playersByTeam[key]} color={color} />
               <span style={{ fontSize: 13, color: C.soft }}>{bnb(game.raisedByTeam[key])} · {t("players", undefined, { n: game.playersByTeam[key].toString() })}</span>
               <span style={{ fontSize: 12, color: C.soft }}>{t("captain")} {short(team === BLUE ? game.config.captainBlue : game.config.captainRed)}</span>
             </div>
