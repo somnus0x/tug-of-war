@@ -9,7 +9,7 @@ interface ITugLauncher is ITriggerReceiver {
     /// @notice A named captain deposited and locked their team.
     /// @param captain Captain's wallet.
     /// @param team Captain's Team ID.
-    /// @param amount Deposit in BNB wei.
+    /// @param amount Deposit in quote units.
     event CaptainDeposited(address indexed captain, uint8 indexed team, uint256 amount);
 
     /// @notice The second captain deposited and opened buy-in.
@@ -36,11 +36,11 @@ interface ITugLauncher is ITriggerReceiver {
     /// @param refunded Always zero. The captain withdraws separately through refund(), which emits Refunded.
     event Cancelled(address indexed captain, uint256 refunded);
 
-    /// @notice A player added BNB and pull to a team.
+    /// @notice A player added quote assets and pull to a team.
     /// @param player Contributing wallet.
     /// @param team Team ID chosen by the player.
-    /// @param amount Contribution in BNB wei.
-    /// @param pull Pull added by this contribution, in weighted BNB wei.
+    /// @param amount Contribution in quote units.
+    /// @param pull Pull added by this contribution, in weighted quote units.
     /// @param weightBps Weight applied to the contribution, in basis points.
     /// @param ropeBps Blue's share of total pull after this contribution, in basis points, rounded down.
     ///        Compare getGame().pullByTeam to determine the current leader.
@@ -57,7 +57,7 @@ interface ITugLauncher is ITriggerReceiver {
     /// @param token Launched token address.
     /// @param pool Liquidity pool address.
     /// @param vault Paired vault address.
-    /// @param raised BNB seeded into the pool, in wei.
+    /// @param raised Quote assets seeded into the pool, in smallest units.
     /// @param finalBlueShareBps Blue's fixed share in basis points.
     event Launched(
         address indexed token, address indexed pool, address indexed vault, uint256 raised, uint16 finalBlueShareBps
@@ -76,22 +76,22 @@ interface ITugLauncher is ITriggerReceiver {
 
     /// @notice A player's contribution was refunded.
     /// @param player Wallet receiving the refund.
-    /// @param amount Amount paid in BNB wei.
+    /// @param amount Amount paid in quote units.
     event Refunded(address indexed player, uint256 amount);
 
     /// @notice A team argument was neither Team.BLUE nor Team.RED.
     error InvalidTeam();
     /// @notice A participant tried to contribute to a different team.
     error TeamLocked();
-    /// @notice A player sent zero BNB wei to contribute.
+    /// @notice A player's contribution was zero.
     error ZeroContribution();
-    /// @notice The payment would push the wallet above its contribution cap in BNB wei.
+    /// @notice The payment would push the wallet above its contribution cap in quote units.
     error WalletCapExceeded();
     /// @notice The caller is not a named captain.
     error NotCaptain();
     /// @notice The captain has already deposited.
     error CaptainAlreadyIn();
-    /// @notice The captain deposit was below the configured minimum in BNB wei.
+    /// @notice The captain deposit was below the configured minimum in quote units.
     error BelowCaptainMinimum();
     /// @notice The captain payment exceeds the protocol's captain deposit cap.
     error CaptainDepositCapExceeded();
@@ -117,7 +117,7 @@ interface ITugLauncher is ITriggerReceiver {
     error BuyInClosed();
     /// @notice The buy-in deadline has not arrived.
     error BuyInOpen();
-    /// @notice The raise is below the game's configured minimum in BNB wei.
+    /// @notice The raise is below the game's configured minimum in quote units.
     error BelowMinRaise();
     /// @notice The game met its minimum raise and the launch grace period is still open.
     error MinRaiseMet();
@@ -141,10 +141,15 @@ interface ITugLauncher is ITriggerReceiver {
     error TriggerBudgetLocked();
     /// @notice The requested BNB or token transfer failed.
     error TransferFailed();
+    error WrongQuoteAsset();
+    error InvalidTriggerPayment();
 
-    /// @notice Deposit a captain's principal plus captainTriggerFee(). The second deposit starts buy-in.
+    /// @notice Deposit a captain's BNB principal plus captainTriggerFee(). The second deposit starts buy-in.
     /// @dev Only the principal counts toward the raise, pull and deposit limits. The second deposit attempts scheduling.
     function depositCaptain() external payable;
+
+    /// @notice Deposit quote tokens and send exactly captainTriggerFee() in BNB.
+    function depositCaptainToken(uint256 amount) external payable;
 
     /// @notice Cancel at or after the accept deadline if fewer than two captains deposited.
     /// @dev The phase stays AWAITING_CAPTAINS until this call succeeds. CANCELLED and GameCancelled apply after
@@ -155,6 +160,12 @@ interface ITugLauncher is ITriggerReceiver {
     /// @dev Reverts for invalid team, team switch, zero value, cap excess, or when buy-in is unavailable.
     /// @param team Team.BLUE or Team.RED.
     function contribute(uint8 team) external payable;
+
+    /// @notice Contribute an ERC-20 amount in the game's quote units after approving the launcher.
+    function contributeToken(uint8 team, uint256 amount) external;
+
+    /// @notice Game quote token, or zero for native BNB.
+    function quoteToken() external view returns (address);
 
     /// @notice Launch through the Portal during the launch grace period using the BNB raised as seed.
     /// @dev Reverts with GameNotStarted, BuyInOpen, GameCancelled, BelowMinRaise, CreationFloorUnavailable,
@@ -204,7 +215,7 @@ interface ITugLauncher is ITriggerReceiver {
     /// @return rules Current game's rules, with durations in seconds and rates in basis points.
     function getRules() external view returns (RulesView memory rules);
 
-    /// @notice Captains' share of vault revenue in basis points.
+    /// @notice Captains' share of game rewards in basis points.
     function captainShareBps() external view returns (uint16);
 
     /// @notice Share of total supply allocated to the captains in basis points.
@@ -233,7 +244,7 @@ interface ITugLauncher is ITriggerReceiver {
 
     /// @notice Check whether a wallet can make a captain deposit of the proposed size.
     /// @param captain Prospective depositor.
-    /// @param amount Proposed principal plus captainTriggerFee(), in BNB wei.
+    /// @param amount Proposed quote principal for ERC-20 games, or BNB principal plus captainTriggerFee() for native games.
     /// @return ok Whether the deposit can proceed.
     /// @return reason Deposit error selector, or bytes4(0) on success.
     function canDepositCaptain(address captain, uint256 amount) external view returns (bool ok, bytes4 reason);
@@ -248,7 +259,7 @@ interface ITugLauncher is ITriggerReceiver {
     /// @notice Check whether a wallet can contribute the proposed amount to a team.
     /// @param player Prospective contributor.
     /// @param team Proposed Team ID.
-    /// @param amount Proposed payment in BNB wei.
+    /// @param amount Proposed contribution in quote units.
     /// @return ok Whether contribution can proceed.
     /// @return reason Contribution error selector, or bytes4(0) on success.
     function canContribute(address player, uint8 team, uint256 amount) external view returns (bool ok, bytes4 reason);
@@ -280,7 +291,7 @@ interface ITugLauncher is ITriggerReceiver {
     /// @notice Preview the pull, rope and overtime effect of a contribution at the current time.
     /// @dev Reverts with InvalidTeam for an invalid Team ID. Use canContribute for wallet eligibility.
     /// @param team Team.BLUE or Team.RED.
-    /// @param amount Proposed contribution in BNB wei.
+    /// @param amount Proposed contribution in quote units.
     /// @return pull Weighted contribution in BNB wei.
     /// @return newRopeBps Blue's projected share of total pull in basis points, rounded down.
     /// @return wouldTriggerOvertime Whether a contribution during buy-in changes the leader based on exact team pulls,
@@ -311,10 +322,10 @@ interface ITugLauncher is ITriggerReceiver {
     /// @notice Read a wallet's Team ID, or Team.NONE if it has no team.
     /// @param player Wallet to inspect.
     function teamOf(address player) external view returns (uint8);
-    /// @notice Read a wallet's contribution in BNB wei.
+    /// @notice Read a wallet's contribution in quote units.
     /// @param player Wallet to inspect.
     function contribution(address player) external view returns (uint256);
-    /// @notice Read a wallet's weighted pull in BNB wei.
+    /// @notice Read a wallet's pull in weighted quote units.
     /// @param player Wallet to inspect.
     function pullOf(address player) external view returns (uint256);
     /// @notice Read Blue's current share of total pull in basis points.
@@ -330,9 +341,9 @@ interface ITugLauncher is ITriggerReceiver {
     function captainIn(uint8 team) external view returns (bool);
     /// @notice Read the Unix game start time in seconds, or zero before the second captain deposit.
     function gameStart() external view returns (uint64);
-    /// @notice Read the total BNB raised in wei.
+    /// @notice Read the total raised in quote units.
     function raised() external view returns (uint256);
-    /// @notice Read the game's configured minimum raise in BNB wei.
+    /// @notice Read the game's configured minimum raise in quote units.
     function minRaise() external view returns (uint256);
     /// @notice Read the current Unix buy-in deadline in seconds, including overtime.
     function deadline() external view returns (uint64);

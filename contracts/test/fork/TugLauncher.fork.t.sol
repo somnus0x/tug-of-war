@@ -83,7 +83,7 @@ contract TugLauncherForkTest is TugBase {
         assertEq(ranges.playerUnlockBps.max, 3_000);
         assertEq(ranges.playerVestDuration.min, 1 days);
         assertEq(ranges.playerVestDuration.max, 30 days);
-        assertEq(factory.launcherDataSchema().fields.length, 18);
+        assertEq(factory.launcherDataSchema().fields.length, 19);
 
         config.playerUnlockBps = 3_001;
         _assertConfigRevert(config, ITugLauncherFactory.PlayerUnlockOutOfRange.selector);

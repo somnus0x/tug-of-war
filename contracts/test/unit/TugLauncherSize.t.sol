@@ -13,7 +13,7 @@ contract TugLauncherSizeTest is Test {
     }
 
     function test_VaultFitsRuntimeSizeLimit() public {
-        TugVault vault = new TugVault(address(this));
+        TugVault vault = new TugVault(address(this), address(1));
         assertLe(address(vault).code.length, 24_576);
     }
 }

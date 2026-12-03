@@ -6,11 +6,12 @@ import {FixedPointMathLib} from "solady/utils/FixedPointMathLib.sol";
 import {LibClone} from "solady/utils/LibClone.sol";
 import {UpgradeableBeacon} from "solady/utils/UpgradeableBeacon.sol";
 
-import {IPortal, IPortalTypes} from "src/flap/IPortal.sol";
+import {IPortal} from "src/flap/IPortal.sol";
 import {FieldDescriptor, LauncherDataSchema} from "src/flap/IVaultSchemas.sol";
 import {LaunchVaultAddresses} from "src/flap/LaunchVaultAddresses.sol";
 import {LauncherFactoryBase} from "src/flap/LauncherFactoryBase.sol";
 import {IPortalFloor} from "src/interfaces/IPortalFloor.sol";
+import {ITugLauncher} from "src/interfaces/ITugLauncher.sol";
 import {ITugLauncherFactory} from "src/interfaces/ITugLauncherFactory.sol";
 import {
     BpsRange,
@@ -19,14 +20,15 @@ import {
     MAX_CAPTAIN_DEPOSIT,
     MAX_WALLET_CAP,
     MIN_CAPTAIN_DEPOSIT,
+    QuoteLimits,
     TugConfig
 } from "src/interfaces/TugTypes.sol";
 import {TugMath} from "src/libraries/TugMath.sol";
+import {TugQuote} from "src/libraries/TugQuote.sol";
 
 import {TUG_POOL_TOKEN, TUG_TOTAL_SUPPLY, TugLauncher} from "./TugLauncher.sol";
 
 contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
-    uint8 private constant LAUNCH_KIND = uint8(IPortalTypes.LaunchKind.DIRECT_V2_POOL_TAX);
     uint256 private constant MAX_CAPTAIN_GAME_PAGE_SIZE = 100;
     address private constant MAINNET_NAME_SCREEN = 0xfFb69d59f62454f3B8322Bc1a9FCE6E171a5264f;
     address private constant TESTNET_NAME_SCREEN = 0x5CfbE713d070e87F67D1bc84312B7eB8Fe4F2B5E;
@@ -74,7 +76,47 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
 
     function limits() external view returns (Limits memory configLimits) {
         configLimits = _configRanges();
-        (configLimits.creationFloorAvailable, configLimits.minRaiseFloor) = _creationFloor();
+        QuoteLimits memory quote = quoteLimits(address(0));
+        configLimits.creationFloorAvailable = quote.available;
+        configLimits.minRaiseFloor = quote.minRaiseFloor;
+    }
+
+    function quoteLimits(address quoteToken) public view returns (QuoteLimits memory quote) {
+        IPortalFloor floorPortal = IPortalFloor(portal);
+        uint256 price = TugQuote.price(floorPortal, quoteToken);
+        uint256 unit = TugQuote.unit(quoteToken);
+        quote.unit = unit;
+        if (quoteToken == address(0)) {
+            quote.captainMinDeposit = MIN_CAPTAIN_DEPOSIT;
+            quote.captainDepositCap = MAX_CAPTAIN_DEPOSIT;
+            quote.walletCap = MAX_WALLET_CAP;
+        } else {
+            uint256 bnbPrice = TugQuote.price(floorPortal, address(0));
+            if (price == 0 || bnbPrice == 0 || unit == 0) return quote;
+            uint256 minQuoteWad = FixedPointMathLib.fullMulDivUp(MIN_CAPTAIN_DEPOSIT, bnbPrice, price);
+            quote.captainMinDeposit = FixedPointMathLib.fullMulDivUp(minQuoteWad, unit, 1 ether);
+            quote.captainDepositCap = _quoteCap(MAX_CAPTAIN_DEPOSIT, bnbPrice, price, unit);
+            quote.walletCap = _quoteCap(MAX_WALLET_CAP, bnbPrice, price, unit);
+            if (quote.captainDepositCap < quote.captainMinDeposit) return quote;
+        }
+        if (price != 0) (quote.available, quote.minRaiseFloor) = _creationFloor(quoteToken, price, unit);
+    }
+
+    function checkLaunchFloor(address quoteToken, uint256 amount) external view returns (bytes4) {
+        IPortalFloor floorPortal = IPortalFloor(portal);
+        uint256 price = TugQuote.price(floorPortal, quoteToken);
+        if (price == 0) return CreationFloorUnavailable.selector;
+
+        IPortalFloor.GraduationFloorParams memory params = IPortalFloor.GraduationFloorParams(
+            quoteToken, price, amount, TUG_POOL_TOKEN, TUG_TOTAL_SUPPLY, pairedVaultFactory
+        );
+        try floorPortal.graduationFloorV2ForLauncher(params, msg.sender) returns (
+            IPortalFloor.GraduationFloorResultV2 memory floor
+        ) {
+            return floor.meetsCreateFloor ? bytes4(0) : ITugLauncher.BelowCreationFloor.selector;
+        } catch {
+            return CreationFloorUnavailable.selector;
+        }
     }
 
     function defaultConfig() external view returns (TugConfig memory config) {
@@ -91,7 +133,7 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
     }
 
     function validateConfig(TugConfig calldata config) external view returns (bool ok, bytes4 reason) {
-        reason = _validate(config);
+        reason = _validate(config, quoteLimits(config.quoteToken));
         return (reason == bytes4(0), reason);
     }
 
@@ -136,25 +178,27 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
     function launcherDataSchema() external pure override returns (LauncherDataSchema memory schema) {
         schema.description =
             "Create a two-team tug of war. Early contributions have more pull. The final rope splits rewards.";
-        FieldDescriptor[] memory fields = new FieldDescriptor[](18);
+        FieldDescriptor[] memory fields = new FieldDescriptor[](19);
         fields[0] = FieldDescriptor("name", "string", "Token name", 0);
         fields[1] = FieldDescriptor("symbol", "string", "Token symbol", 0);
         fields[2] = FieldDescriptor("meta", "string", "Token metadata IPFS CID", 0);
         fields[3] = FieldDescriptor("salt", "bytes32", "Token salt with a predicted address ending in 7777", 0);
         fields[4] = FieldDescriptor("duration", "uint64", "Buy-in period in seconds", 0);
-        fields[5] = FieldDescriptor("minRaise", "uint256", "Minimum BNB raise", 18);
-        fields[6] = FieldDescriptor("walletCap", "uint256", "Maximum BNB per wallet", 18);
+        fields[5] = FieldDescriptor("minRaise", "uint256", "Minimum raise in the quote asset's smallest units", 0);
+        fields[6] = FieldDescriptor("walletCap", "uint256", "Wallet cap in the quote asset's smallest units", 0);
         fields[7] = FieldDescriptor("captainBlue", "address", "Blue team's captain", 0);
         fields[8] = FieldDescriptor("captainRed", "address", "Red team's captain", 0);
         fields[9] = FieldDescriptor("vaultFactory", "address", "Paired Tug vault factory", 0);
         fields[10] = FieldDescriptor("maxBonusShareBps", "uint16", "Maximum team bonus share in basis points", 0);
-        fields[11] = FieldDescriptor("captainMinDeposit", "uint256", "Minimum BNB deposit per captain", 18);
+        fields[11] =
+            FieldDescriptor("captainMinDeposit", "uint256", "Captain minimum in the quote asset's smallest units", 0);
         fields[12] = FieldDescriptor("acceptWindow", "uint64", "Captain deposit window in seconds from creation", 0);
         fields[13] = FieldDescriptor("captainAllocBps", "uint16", "Captain token allocation in basis points", 0);
         fields[14] = FieldDescriptor("captainVestDuration", "uint64", "Captain vesting period in seconds", 0);
-        fields[15] = FieldDescriptor("captainShareBps", "uint16", "Captain share of vault revenue in basis points", 0);
+        fields[15] = FieldDescriptor("captainShareBps", "uint16", "Captain share of game rewards in basis points", 0);
         fields[16] = FieldDescriptor("playerUnlockBps", "uint16", "Player unlock at launch in basis points", 0);
         fields[17] = FieldDescriptor("playerVestDuration", "uint64", "Player vesting period in seconds", 0);
+        fields[18] = FieldDescriptor("quoteToken", "address", "Pool Launch quote token, zero for native BNB", 0);
         schema.fields = fields;
     }
 
@@ -165,7 +209,8 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
     function _newLauncher(address creator, bytes calldata data) internal override returns (address launcher) {
         TugConfig memory config = abi.decode(data, (TugConfig));
         if (keccak256(abi.encode(config)) != keccak256(data)) revert NonCanonicalConfig();
-        bytes4 reason = _validate(config);
+        QuoteLimits memory quote = quoteLimits(config.quoteToken);
+        bytes4 reason = _validate(config, quote);
         if (reason != bytes4(0)) {
             assembly ("memory-safe") {
                 mstore(0, reason)
@@ -174,7 +219,10 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
         }
 
         launcher = LibClone.deployDeterministicERC1967BeaconProxy(address(_beacon), config.salt);
-        TugLauncher(launcher).initialize{value: msg.value}(portal, creator, config, _triggerService);
+        uint256 targetRaiseWad = FixedPointMathLib.fullMulDiv(config.minRaise, 1 ether, quote.unit);
+        TugLauncher(launcher).initialize{value: msg.value}(
+            portal, creator, config, _triggerService, quote.captainDepositCap, targetRaiseWad
+        );
         isLauncher[launcher] = true;
         _games.push(launcher);
         _captainGames[config.captainBlue].push(launcher);
@@ -182,7 +230,7 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
         emit TugLauncherCreated(launcher, creator, config.captainBlue, config.captainRed, config.salt);
     }
 
-    function _validate(TugConfig memory config) internal view returns (bytes4) {
+    function _validate(TugConfig memory config, QuoteLimits memory quote) internal view returns (bytes4) {
         if (config.vaultFactory != pairedVaultFactory) return InvalidVaultFactory.selector;
         if (
             config.captainBlue == address(0) || config.captainRed == address(0)
@@ -217,15 +265,15 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
             return PlayerVestDurationOutOfRange.selector;
         }
 
-        if (config.walletCap == 0 || config.walletCap > MAX_WALLET_CAP) return InvalidWalletCap.selector;
-        if (config.captainMinDeposit < MIN_CAPTAIN_DEPOSIT || config.captainMinDeposit > MAX_CAPTAIN_DEPOSIT) {
+        if (config.quoteToken != address(0) && !quote.available) return CreationFloorUnavailable.selector;
+        if (config.walletCap == 0 || config.walletCap > quote.walletCap) return InvalidWalletCap.selector;
+        if (!_inRange(config.captainMinDeposit, quote.captainMinDeposit, quote.captainDepositCap)) {
             return InvalidCaptainMinDeposit.selector;
         }
         if (config.captainMinDeposit > config.walletCap) return CaptainDepositExceedsWalletCap.selector;
         if (config.minRaise == 0) return ZeroMinRaise.selector;
-        (bool available, uint256 floor) = _creationFloor();
-        if (!available) return CreationFloorUnavailable.selector;
-        if (config.minRaise < floor) return MinRaiseBelowCreationFloor.selector;
+        if (!quote.available) return CreationFloorUnavailable.selector;
+        if (config.minRaise < quote.minRaiseFloor) return MinRaiseBelowCreationFloor.selector;
         return _screenTokenName(config.name, config.symbol);
     }
 
@@ -238,23 +286,28 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
         return blockedName == 1 || blockedSymbol == 1 ? BlockedTokenNameOrSymbol.selector : bytes4(0);
     }
 
-    function _creationFloor() private view returns (bool available, uint256 floor) {
-        IPortalFloor floorPortal = IPortalFloor(portal);
-        uint256 price;
-        try floorPortal.launchQuoteConfig(LAUNCH_KIND, address(0)) returns (bool enabled, uint256 quotePriceUsd) {
-            if (!enabled || quotePriceUsd == 0) return (false, 0);
-            price = quotePriceUsd;
-        } catch {
-            return (false, 0);
-        }
+    function _quoteCap(uint256 bnbAmount, uint256 bnbPrice, uint256 price, uint256 unit)
+        private
+        pure
+        returns (uint256)
+    {
+        uint256 quoteWad = FixedPointMathLib.fullMulDiv(bnbAmount, bnbPrice, price);
+        return FixedPointMathLib.fullMulDiv(quoteWad, unit, 1 ether);
+    }
 
+    function _creationFloor(address quoteToken, uint256 price, uint256 unit)
+        private
+        view
+        returns (bool available, uint256 floor)
+    {
+        IPortalFloor floorPortal = IPortalFloor(portal);
         (bool hasMultiplier, uint16 multiplier) = _floorMultiplier(floorPortal);
         if (!hasMultiplier) return (false, 0);
         IPortalFloor.GraduationFloorParams memory params =
-            IPortalFloor.GraduationFloorParams(address(0), price, 0, TUG_POOL_TOKEN, TUG_TOTAL_SUPPLY, address(0));
+            IPortalFloor.GraduationFloorParams(quoteToken, price, 0, TUG_POOL_TOKEN, TUG_TOTAL_SUPPLY, address(0));
         try floorPortal.graduationFloorV2(params) returns (IPortalFloor.GraduationFloorResultV2 memory base) {
             uint256 scaledUsdFloor = FixedPointMathLib.fullMulDiv(base.createFloorUsdWad, multiplier, TugMath.BPS);
-            return (true, FixedPointMathLib.fullMulDivUp(scaledUsdFloor, 1 ether, price));
+            return (true, FixedPointMathLib.fullMulDivUp(scaledUsdFloor, unit, price));
         } catch {
             return (false, 0);
         }
