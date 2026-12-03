@@ -74,13 +74,15 @@ abstract contract TugScript is Script {
 
     function _checkCaptain(ITugLauncher game, Signer memory captain, address expected, uint256 amount) internal view {
         if (captain.account != expected) TugScriptErrors.check(false, ITugLauncher.NotCaptain.selector);
-        (bool ok, bytes4 reason) = game.canDepositCaptain(captain.account, amount);
+        uint256 payment = amount + game.captainTriggerFee();
+        (bool ok, bytes4 reason) = game.canDepositCaptain(captain.account, payment);
         TugScriptErrors.check(ok, reason);
-        _requireBalance(captain, amount);
+        _requireBalance(captain, payment);
     }
 
     function _deposit(ITugLauncher game, Signer memory captain, uint256 amount) internal {
-        _send(captain, address(game), abi.encodeCall(ITugLauncher.depositCaptain, ()), amount);
+        uint256 payment = amount + game.captainTriggerFee();
+        _send(captain, address(game), abi.encodeCall(ITugLauncher.depositCaptain, ()), payment);
         console2.log("Simulated captain deposit (wei)", captain.account, amount);
     }
 

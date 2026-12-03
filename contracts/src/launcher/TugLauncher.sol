@@ -46,7 +46,9 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
     uint32 private constant ANTI_FARMER_DURATION = 1 days;
     uint64 private constant OVERTIME_WINDOW = 60 seconds;
     uint64 private constant OVERTIME_EXTENSION = 30 seconds;
-    uint8 private constant MAX_EXTENSIONS = 5;
+    uint64 private constant MIN_OVERTIME_EXTENSION = 1 seconds;
+    uint64 private constant MAX_OVERTIME_DURATION = 150 seconds;
+    uint256 private constant REQUESTS_PER_CAPTAIN = 3;
     uint64 private constant LAUNCH_GRACE = 24 hours;
     uint8 private constant LAUNCH_KIND = uint8(IPortalTypes.LaunchKind.DIRECT_V2_POOL_TAX);
 
@@ -85,8 +87,13 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
 
     uint256 public autoLaunchRequestId;
     uint256 public triggerBudget;
-    address private _triggerFunder;
     uint64 private _scheduledDeadline;
+
+    mapping(address => uint256) public triggerFeeOf;
+    mapping(address => bool) private _triggerBudgetWithdrawn;
+    uint256 private _totalTriggerBudgetWithdrawn;
+    uint64 private _lastOvertimeAt;
+    bool private _triggerScheduled;
 
     error InvalidSaltLockPayment();
     error DescriptionTooLong();
@@ -116,20 +123,25 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         IPortal(hub).lockSalt{value: fee}(config.salt, LAUNCH_KIND);
     }
 
-    function depositCaptain() external payable {
+    function depositCaptain() external payable nonReentrant {
         uint8 team = _captainTeam(msg.sender);
-        _revertWith(_checkCaptainDeposit(team, msg.value));
+        uint256 prepaid = captainTriggerFee();
+        _revertWith(_checkCaptainPayment(team, msg.value, prepaid));
+        uint256 amount = msg.value - prepaid;
 
         if (team == Team.BLUE) _captainDeposited.blue = true;
         else _captainDeposited.red = true;
-        _addContribution(msg.sender, team, msg.value, TugMath.pull(msg.value, TugMath.START_WEIGHT_BPS));
-        emit CaptainDeposited(msg.sender, team, msg.value);
+        triggerFeeOf[msg.sender] = prepaid;
+        triggerBudget += prepaid;
+        _addContribution(msg.sender, team, amount, amount);
+        emit CaptainDeposited(msg.sender, team, amount);
 
         if (_captainDeposited.blue && _captainDeposited.red) {
             gameStart = uint64(block.timestamp);
             deadline = gameStart + _config.duration;
             _originalDeadline = deadline;
             emit GameStarted(gameStart, deadline);
+            _requestLaunch(prepaid / REQUESTS_PER_CAPTAIN);
         }
     }
 
@@ -153,8 +165,9 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         _addContribution(msg.sender, team, msg.value, addedPull);
         emit Contributed(msg.sender, team, msg.value, addedPull, weight, ropeBps());
         if (extend) {
-            deadline += OVERTIME_EXTENSION;
-            ++_extensionsUsed;
+            deadline += nextOvertimeExtension();
+            _lastOvertimeAt = uint64(block.timestamp);
+            if (_extensionsUsed != type(uint8).max) ++_extensionsUsed;
             emit Overtime(deadline, _extensionsUsed);
         }
     }
@@ -199,42 +212,46 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         emit CaptainVested(msg.sender, captain.claimable);
     }
 
-    function scheduleAutoLaunch() external payable nonReentrant {
-        _revertWith(_checkSchedule());
-        IFlapTriggerService service = IFlapTriggerService(triggerService);
-        uint256 fee = service.getFee();
-        if (msg.value < fee * (1 + uint256(MAX_EXTENSIONS))) revert InsufficientTriggerFee();
-
-        _triggerFunder = msg.sender;
-        triggerBudget = msg.value - fee;
-        _scheduledDeadline = deadline;
-        autoLaunchRequestId = service.requestTrigger{value: fee}(deadline);
-        emit AutoLaunchScheduled(autoLaunchRequestId, deadline);
-    }
-
     function trigger(uint256 requestId) external nonReentrant {
         if (msg.sender != triggerService) revert OnlyTriggerService();
-        if (requestId != autoLaunchRequestId || _triggerFunder == address(0)) return;
+        if (!_triggerScheduled || requestId != autoLaunchRequestId || block.timestamp < _scheduledDeadline) return;
 
         uint8 currentPhase = phase();
         if (currentPhase == Phase.BUY_IN) {
-            if (block.timestamp >= _scheduledDeadline && deadline > _scheduledDeadline) _reschedule(requestId);
-            return;
+            _triggerScheduled = false;
+            try IFlapTriggerService(triggerService).getFee() returns (uint256 fee) {
+                _requestLaunch(fee);
+            } catch {
+                emit AutoLaunchStopped(requestId);
+            }
+        } else if (currentPhase == Phase.AWAITING_LAUNCH) {
+            _revertWith(_checkPortalFloor());
+            _launch();
+        } else {
+            _triggerScheduled = false;
         }
-        if (currentPhase != Phase.AWAITING_LAUNCH || _checkLaunch() != bytes4(0)) return;
-        _launch();
     }
 
     function withdrawTriggerBudget() external nonReentrant {
-        if (msg.sender != _triggerFunder) revert NotTriggerFunder();
-        uint8 currentPhase = phase();
-        if (currentPhase != Phase.LAUNCHED && currentPhase != Phase.REFUNDING) revert TriggerBudgetLocked();
-        uint256 amount = triggerBudget;
+        if (triggerFeeOf[msg.sender] == 0) revert NotTriggerFunder();
+        if (!_triggerRefundOpen()) revert TriggerBudgetLocked();
+        uint256 amount = triggerFeeRefundable(msg.sender);
         if (amount == 0) revert NothingToClaim();
 
-        triggerBudget = 0;
+        _triggerBudgetWithdrawn[msg.sender] = true;
+        _totalTriggerBudgetWithdrawn += amount;
+        triggerBudget -= amount;
         _sendBnb(msg.sender, amount);
         emit TriggerBudgetWithdrawn(msg.sender, amount);
+    }
+
+    function triggerFeeRefundable(address captain) public view returns (uint256) {
+        if (!_triggerRefundOpen() || triggerFeeOf[captain] == 0 || _triggerBudgetWithdrawn[captain]) return 0;
+        uint256 unused = triggerBudget + _totalTriggerBudgetWithdrawn;
+        uint256 paidBlue = triggerFeeOf[_config.captainBlue];
+        uint256 paidRed = triggerFeeOf[_config.captainRed];
+        uint256 blueRefund = TugMath.baseShare(unused, paidBlue, paidBlue + paidRed);
+        return captain == _config.captainBlue ? blueRefund : unused - blueRefund;
     }
 
     function getGame() external view returns (GameView memory game) {
@@ -257,7 +274,7 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         game.ropeBps = ropeBps();
         game.autoLaunchRequestId = autoLaunchRequestId;
         game.triggerBudget = triggerBudget;
-        game.triggerFunder = _triggerFunder;
+        game.triggerScheduled = _triggerScheduled;
         game.token = token;
         game.pool = pool;
         game.vault = vault;
@@ -317,7 +334,8 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         rules.startWeightBps = TugMath.START_WEIGHT_BPS;
         rules.overtimeWindow = OVERTIME_WINDOW;
         rules.overtimeExtension = OVERTIME_EXTENSION;
-        rules.maxExtensions = MAX_EXTENSIONS;
+        rules.minOvertimeExtension = MIN_OVERTIME_EXTENSION;
+        rules.maxOvertimeDuration = MAX_OVERTIME_DURATION;
         rules.launchGrace = LAUNCH_GRACE;
     }
 
@@ -351,17 +369,16 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
     }
 
     function canDepositCaptain(address captain, uint256 amount) external view returns (bool ok, bytes4 reason) {
-        reason = _checkCaptainDeposit(_captainTeam(captain), amount);
+        try IFlapTriggerService(triggerService).getFee() returns (uint256 fee) {
+            reason = _checkCaptainPayment(_captainTeam(captain), amount, fee * REQUESTS_PER_CAPTAIN);
+        } catch {
+            reason = TriggerFeeUnavailable.selector;
+        }
         return (reason == bytes4(0), reason);
     }
 
     function canCancel() external view returns (bool ok, bytes4 reason) {
         reason = _checkCancel();
-        return (reason == bytes4(0), reason);
-    }
-
-    function canScheduleAutoLaunch() external view returns (bool ok, bytes4 reason) {
-        reason = _checkSchedule();
         return (reason == bytes4(0), reason);
     }
 
@@ -403,7 +420,24 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
     }
 
     function autoLaunchQuote() external view returns (uint256) {
-        return IFlapTriggerService(triggerService).getFee() * (1 + uint256(MAX_EXTENSIONS));
+        return captainTriggerFee() * 2;
+    }
+
+    function captainTriggerFee() public view returns (uint256) {
+        try IFlapTriggerService(triggerService).getFee() returns (uint256 fee) {
+            return fee * REQUESTS_PER_CAPTAIN;
+        } catch {
+            revert TriggerFeeUnavailable();
+        }
+    }
+
+    function nextOvertimeExtension() public view returns (uint64) {
+        uint64 latestDeadline = _originalDeadline + MAX_OVERTIME_DURATION;
+        if (deadline >= latestDeadline) return 0;
+        uint64 remaining = latestDeadline - deadline;
+        uint64 extension = OVERTIME_EXTENSION >> _extensionsUsed;
+        if (extension < MIN_OVERTIME_EXTENSION) extension = MIN_OVERTIME_EXTENSION;
+        return extension < remaining ? extension : remaining;
     }
 
     function phase() public view returns (uint8) {
@@ -436,11 +470,13 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         return _config.minRaise;
     }
 
-    function _checkCaptainDeposit(uint8 team, uint256 amount) private view returns (bytes4) {
+    function _checkCaptainPayment(uint8 team, uint256 value, uint256 fee) private view returns (bytes4) {
         if (phase() == Phase.CANCELLED) return GameCancelled.selector;
         if (team == Team.NONE) return NotCaptain.selector;
         if (captainIn(team)) return CaptainAlreadyIn.selector;
         if (block.timestamp >= _acceptDeadline) return AcceptWindowClosed.selector;
+        if (value < fee) return InsufficientTriggerFee.selector;
+        uint256 amount = value - fee;
         if (amount < _config.captainMinDeposit) return BelowCaptainMinimum.selector;
         if (amount > _config.walletCap) return WalletCapExceeded.selector;
         if (amount > MAX_CAPTAIN_DEPOSIT) return CaptainDepositCapExceeded.selector;
@@ -465,16 +501,6 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         if (teamOf[player] != Team.NONE && teamOf[player] != team) return TeamLocked.selector;
         if (amount == 0) return ZeroContribution.selector;
         if (amount > _config.walletCap - contribution[player]) return WalletCapExceeded.selector;
-        return bytes4(0);
-    }
-
-    function _checkSchedule() private view returns (bytes4) {
-        uint8 currentPhase = phase();
-        if (currentPhase == Phase.CANCELLED) return GameCancelled.selector;
-        if (currentPhase == Phase.LAUNCHED) return AlreadyLaunched.selector;
-        if (currentPhase == Phase.AWAITING_CAPTAINS) return GameNotStarted.selector;
-        if (currentPhase == Phase.REFUNDING || block.timestamp > deadline) return BuyInClosed.selector;
-        if (_triggerFunder != address(0)) return AutoLaunchAlreadyScheduled.selector;
         return bytes4(0);
     }
 
@@ -547,25 +573,28 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
         (vault,) = IPortal(_hub).getLaunchVault(token);
         launching = false;
         launched = true;
+        _triggerScheduled = false;
         _launchedAt = uint64(block.timestamp);
         emit Launched(token, pool, vault, raised, finalBlueShareBps);
     }
 
-    function _reschedule(uint256 requestId) private {
-        IFlapTriggerService service = IFlapTriggerService(triggerService);
-        uint256 fee = service.getFee();
-        if (fee > triggerBudget) {
-            emit AutoLaunchStopped(requestId);
-            return;
+    function _requestLaunch(uint256 fee) private {
+        if (fee <= triggerBudget) {
+            try IFlapTriggerService(triggerService).requestTrigger{value: fee}(deadline) returns (uint256 requestId) {
+                autoLaunchRequestId = requestId;
+                _scheduledDeadline = deadline;
+                triggerBudget -= fee;
+                _triggerScheduled = true;
+                emit AutoLaunchScheduled(requestId, deadline);
+                return;
+            } catch {}
         }
-        try service.requestTrigger{value: fee}(deadline) returns (uint256 nextRequestId) {
-            autoLaunchRequestId = nextRequestId;
-            _scheduledDeadline = deadline;
-            triggerBudget -= fee;
-            emit AutoLaunchScheduled(nextRequestId, deadline);
-        } catch {
-            emit AutoLaunchStopped(requestId);
-        }
+        emit AutoLaunchStopped(autoLaunchRequestId);
+    }
+
+    function _triggerRefundOpen() private view returns (bool) {
+        uint8 currentPhase = phase();
+        return currentPhase == Phase.LAUNCHED || currentPhase == Phase.REFUNDING || currentPhase == Phase.CANCELLED;
     }
 
     function _buildParams() private view returns (IPortalTypes.CreateTaxTokenParams memory params) {
@@ -636,12 +665,13 @@ contract TugLauncher is LauncherBase, Initializable, IStrategy, ReentrancyGuard,
     }
 
     function _wouldExtend(TeamPair memory projected) private view returns (bool) {
-        return deadline - block.timestamp <= OVERTIME_WINDOW && _extensionsUsed < MAX_EXTENSIONS
+        return deadline - block.timestamp <= OVERTIME_WINDOW && block.timestamp != _lastOvertimeAt
+            && deadline < _originalDeadline + MAX_OVERTIME_DURATION
             && TugMath.leader(_pullByTeam.blue, _pullByTeam.red) != TugMath.leader(projected.blue, projected.red);
     }
 
     function _currentWeight() private view returns (uint16) {
-        if (gameStart == 0) return TugMath.START_WEIGHT_BPS;
+        if (gameStart == 0) return TugMath.BPS;
         return TugMath.timeWeightBps(gameStart, _originalDeadline, block.timestamp);
     }
 

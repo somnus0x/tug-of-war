@@ -33,7 +33,6 @@ contract InterfacesTest is Test {
         _assertSelector(ITugLauncher.refund.selector, "refund()");
         _assertSelector(ITugLauncher.claim.selector, "claim()");
         _assertSelector(ITugLauncher.claimCaptain.selector, "claimCaptain()");
-        _assertSelector(ITugLauncher.scheduleAutoLaunch.selector, "scheduleAutoLaunch()");
         _assertSelector(ITugLauncher.withdrawTriggerBudget.selector, "withdrawTriggerBudget()");
         _assertSelector(ITugLauncher.trigger.selector, "trigger(uint256)");
     }
@@ -45,7 +44,10 @@ contract InterfacesTest is Test {
         _assertSelector(ITugLauncher.getRules.selector, "getRules()");
         _assertSelector(ITugLauncher.canDepositCaptain.selector, "canDepositCaptain(address,uint256)");
         _assertSelector(ITugLauncher.canCancel.selector, "canCancel()");
-        _assertSelector(ITugLauncher.canScheduleAutoLaunch.selector, "canScheduleAutoLaunch()");
+        _assertSelector(ITugLauncher.captainTriggerFee.selector, "captainTriggerFee()");
+        _assertSelector(ITugLauncher.triggerFeeOf.selector, "triggerFeeOf(address)");
+        _assertSelector(ITugLauncher.triggerFeeRefundable.selector, "triggerFeeRefundable(address)");
+        _assertSelector(ITugLauncher.nextOvertimeExtension.selector, "nextOvertimeExtension()");
         _assertSelector(ITugLauncher.canContribute.selector, "canContribute(address,uint8,uint256)");
         _assertSelector(ITugLauncher.canLaunch.selector, "canLaunch()");
         _assertSelector(ITugLauncher.canRefund.selector, "canRefund(address)");

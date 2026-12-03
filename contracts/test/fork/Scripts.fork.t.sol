@@ -210,7 +210,7 @@ contract ScriptsForkTest is Test {
         _phase("DemoGame.deposits blue only", DemoGame.deposits.selector);
         assertTrue(game.captainIn(Team.BLUE));
         assertFalse(game.captainIn(Team.RED));
-        assertEq(participants[4].balance, before - 0.015 ether);
+        assertEq(participants[4].balance, before - 0.015 ether - game.captainTriggerFee());
         vm.expectRevert(ITugLauncher.AcceptWindowOpen.selector);
         demo.cancel();
         vm.warp(state.acceptDeadline);
@@ -249,6 +249,10 @@ contract ScriptsForkTest is Test {
         assertGt(game.getGame().pullByTeam.red, game.getGame().pullByTeam.blue);
 
         vm.warp(game.deadline());
+        for (uint256 i = 4; i < participants.length; ++i) {
+            address captain = participants[i];
+            before[i] -= game.triggerFeeOf(captain) - game.triggerFeeRefundable(captain);
+        }
         _phase("DemoGame.refund", DemoGame.refund.selector);
         assertEq(address(game).balance, 0);
         for (uint256 i; i < participants.length; ++i) {

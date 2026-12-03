@@ -163,12 +163,12 @@ contract TugLauncherForkTest is TugBase {
 
     function test_CaptainDepositsAreNamedOnceAndAtLeastTheMinimum() public {
         TugLauncher launcher = _newGame();
-        (bool ok, bytes4 reason) = launcher.canDepositCaptain(alice, CAPTAIN_DEPOSIT);
+        (bool ok, bytes4 reason) = launcher.canDepositCaptain(alice, CAPTAIN_DEPOSIT + captainFee);
         _assertGate(ok, reason, ITugLauncher.NotCaptain.selector);
         vm.expectRevert(reason);
         _deposit(launcher, alice, CAPTAIN_DEPOSIT);
 
-        (ok, reason) = launcher.canDepositCaptain(blue, CAPTAIN_DEPOSIT - 1);
+        (ok, reason) = launcher.canDepositCaptain(blue, CAPTAIN_DEPOSIT + captainFee - 1);
         _assertGate(ok, reason, ITugLauncher.BelowCaptainMinimum.selector);
         vm.expectRevert(reason);
         _deposit(launcher, blue, CAPTAIN_DEPOSIT - 1);
@@ -176,16 +176,16 @@ contract TugLauncherForkTest is TugBase {
         _deposit(launcher, red, CAPTAIN_DEPOSIT);
         assertEq(launcher.phase(), Phase.AWAITING_CAPTAINS);
         assertEq(launcher.gameStart(), 0);
-        assertEq(launcher.getGame().currentWeightBps, 20_000);
-        assertEq(launcher.pullOf(red), 2 * CAPTAIN_DEPOSIT);
+        assertEq(launcher.getGame().currentWeightBps, TugMath.BPS);
+        assertEq(launcher.pullOf(red), CAPTAIN_DEPOSIT);
 
-        (ok, reason) = launcher.canDepositCaptain(red, CAPTAIN_DEPOSIT);
+        (ok, reason) = launcher.canDepositCaptain(red, CAPTAIN_DEPOSIT + captainFee);
         _assertGate(ok, reason, ITugLauncher.CaptainAlreadyIn.selector);
         vm.expectRevert(reason);
         _deposit(launcher, red, CAPTAIN_DEPOSIT);
 
         vm.warp(block.timestamp + 1);
-        (ok, reason) = launcher.canDepositCaptain(blue, CAPTAIN_DEPOSIT + 1);
+        (ok, reason) = launcher.canDepositCaptain(blue, CAPTAIN_DEPOSIT + captainFee + 1);
         _assertGate(ok, reason, ITugLauncher.CaptainDepositCapExceeded.selector);
         vm.expectRevert(reason);
         _deposit(launcher, blue, CAPTAIN_DEPOSIT + 1);
@@ -193,7 +193,7 @@ contract TugLauncherForkTest is TugBase {
         assertEq(launcher.phase(), Phase.BUY_IN);
         assertEq(launcher.gameStart(), block.timestamp);
         assertEq(launcher.deadline(), block.timestamp + 3 minutes);
-        assertEq(launcher.pullOf(blue), 2 * CAPTAIN_DEPOSIT);
+        assertEq(launcher.pullOf(blue), CAPTAIN_DEPOSIT);
         assertEq(launcher.getRules().startWeightBps, 20_000);
     }
 
@@ -221,7 +221,7 @@ contract TugLauncherForkTest is TugBase {
         TugConfig memory config = _config();
         address captain = address(new NonPayableCaptain());
         config.captainBlue = captain;
-        vm.deal(captain, CAPTAIN_DEPOSIT);
+        vm.deal(captain, CAPTAIN_DEPOSIT + captainFee);
         TugLauncher launcher = _create(config);
         _deposit(launcher, captain, CAPTAIN_DEPOSIT);
 
@@ -290,30 +290,49 @@ contract TugLauncherForkTest is TugBase {
         assertEq(launcher.getGame().extensionsUsed, 0);
     }
 
-    function test_OvertimeCountsTiesAndSwapsWithFiveExtensionsTotal() public {
+    function test_OvertimeShrinksAndContinuesAfterFiveExtensions() public {
         TugLauncher launcher = _newGame();
         _start(launcher);
         uint64 originalDeadline = launcher.deadline();
 
-        vm.warp(originalDeadline - 60);
-        _assertOvertime(launcher, alice, Team.BLUE, 1 ether, true, 1);
-        _assertOvertime(launcher, bob, Team.RED, 1 ether, false, 1);
+        vm.warp(originalDeadline - 1);
+        _assertOvertime(launcher, alice, Team.BLUE, 1 ether, 30, 1);
+        _assertOvertime(launcher, bob, Team.RED, 1 ether, 0, 1);
         assertEq(launcher.ropeBps(), 5_000);
 
-        // Move back into the overtime window. All contributions now have the original clock's 1x weight.
-        vm.warp(originalDeadline);
-        assertEq(launcher.getGame().currentWeightBps, TugMath.BPS);
-        _assertOvertime(launcher, alice, Team.BLUE, 1 ether, true, 2);
-        vm.warp(launcher.deadline() - 60);
-        _assertOvertime(launcher, bob, Team.RED, 2 ether, true, 3);
-        vm.warp(launcher.deadline() - 60);
-        _assertOvertime(launcher, bob, Team.RED, 1 ether, false, 3);
-        _assertOvertime(launcher, alice, Team.BLUE, 2 ether, true, 4);
-        vm.warp(launcher.deadline() - 60);
-        _assertOvertime(launcher, alice, Team.BLUE, 1 ether, true, 5);
-        vm.warp(launcher.deadline() - 60);
-        _assertOvertime(launcher, bob, Team.RED, 1 ether, false, 5);
-        assertEq(launcher.deadline(), originalDeadline + 150);
+        vm.warp(launcher.deadline() - 1);
+        _assertOvertime(launcher, alice, Team.BLUE, 1 ether, 15, 2);
+        vm.warp(launcher.deadline() - 1);
+        _assertOvertime(launcher, bob, Team.RED, 2 ether, 7, 3);
+        vm.warp(launcher.deadline() - 1);
+        _assertOvertime(launcher, alice, Team.BLUE, 2 ether, 3, 4);
+        vm.warp(launcher.deadline() - 1);
+        _assertOvertime(launcher, bob, Team.RED, 1 ether, 1, 5);
+        vm.warp(launcher.deadline() - 1);
+        _assertOvertime(launcher, bob, Team.RED, 1 ether, 1, 6);
+        assertEq(launcher.deadline(), originalDeadline + 57);
+
+        uint64 latestDeadline = originalDeadline + launcher.getRules().maxOvertimeDuration;
+        vm.warp(launcher.deadline() - 1);
+        _assertOvertime(launcher, alice, Team.BLUE, 1 ether, 1, 7);
+        for (uint8 i = 8; i <= 99; ++i) {
+            vm.warp(launcher.deadline() - 1);
+            bool redTurn = i % 2 == 0;
+            _assertOvertime(
+                launcher,
+                redTurn ? bob : alice,
+                redTurn ? Team.RED : Team.BLUE,
+                i == 8 ? 0.001 ether : 0.002 ether,
+                1,
+                i
+            );
+        }
+        assertEq(launcher.deadline(), latestDeadline);
+        assertEq(launcher.nextOvertimeExtension(), 0);
+        vm.warp(launcher.deadline() - 1);
+        _assertOvertime(launcher, bob, Team.RED, 0.002 ether, 0, 99);
+        vm.warp(latestDeadline);
+        assertEq(launcher.phase(), Phase.AWAITING_LAUNCH);
     }
 
     function test_RefundOpensAtDeadlineWhenMinimumMissed() public {
@@ -346,9 +365,6 @@ contract TugLauncherForkTest is TugBase {
 
     function test_GraceCutoffRefundsEvenWhenMinimumMetAndPortalReverts() public {
         TugLauncher launcher = _readyToLaunch();
-        uint256 fee = launcher.autoLaunchQuote();
-        vm.prank(bob);
-        launcher.scheduleAutoLaunch{value: fee}();
         uint256 requestId = launcher.autoLaunchRequestId();
         vm.warp(launcher.deadline());
         _mockPortalReadReverting(IPortalFloor.launchQuoteConfig.selector);
@@ -440,9 +456,6 @@ contract TugLauncherForkTest is TugBase {
 
     function test_SecondLaunchRevertsAndUsesOnlyTheRaise() public {
         TugLauncher launcher = _readyToLaunch();
-        uint256 fee = launcher.autoLaunchQuote();
-        vm.prank(bob);
-        launcher.scheduleAutoLaunch{value: fee}();
         uint256 budget = launcher.triggerBudget();
         vm.warp(launcher.deadline());
 
@@ -513,14 +526,9 @@ contract TugLauncherForkTest is TugBase {
         assertEq(IERC20(launcher.token()).balanceOf(blue), blueCaptain.allocation);
     }
 
-    function test_ScheduleAndClaimGatesMatchBeforeLaunch() public {
+    function test_ClaimAndLaunchGatesMatchBeforeLaunch() public {
         TugLauncher launcher = _newGame();
-        (bool ok, bytes4 reason) = launcher.canScheduleAutoLaunch();
-        _assertGate(ok, reason, ITugLauncher.GameNotStarted.selector);
-        vm.expectRevert(reason);
-        launcher.scheduleAutoLaunch();
-
-        (ok, reason) = launcher.canClaim(alice);
+        (bool ok, bytes4 reason) = launcher.canClaim(alice);
         _assertGate(ok, reason, ITugLauncher.NotLaunched.selector);
         vm.expectRevert(reason);
         vm.prank(alice);
@@ -529,16 +537,61 @@ contract TugLauncherForkTest is TugBase {
         _assertLaunchError(launcher, ITugLauncher.GameNotStarted.selector);
     }
 
-    function test_CannotScheduleAutoLaunchAtRefundingBoundary() public {
+    function test_SecondCaptainDepositSchedulesWithSeparateFees() public {
         TugLauncher launcher = _newGame();
-        _start(launcher);
-        vm.warp(launcher.deadline());
-        assertEq(launcher.phase(), Phase.REFUNDING);
+        assertEq(launcher.captainTriggerFee(), captainFee);
+        vm.expectRevert(ITugLauncher.InsufficientTriggerFee.selector);
+        vm.prank(blue);
+        launcher.depositCaptain{value: captainFee - 1}();
 
-        (bool ok, bytes4 reason) = launcher.canScheduleAutoLaunch();
-        _assertGate(ok, reason, ITugLauncher.BuyInClosed.selector);
-        vm.expectRevert(reason);
-        launcher.scheduleAutoLaunch();
+        _deposit(launcher, blue, CAPTAIN_DEPOSIT);
+        assertEq(launcher.triggerFeeOf(blue), captainFee);
+        assertEq(launcher.triggerBudget(), captainFee);
+        assertFalse(launcher.getGame().triggerScheduled);
+
+        _deposit(launcher, red, CAPTAIN_DEPOSIT);
+        assertEq(launcher.triggerFeeOf(red), captainFee);
+        assertEq(launcher.triggerBudget(), captainFee * 2 - captainFee / 3);
+        assertEq(launcher.raised(), CAPTAIN_DEPOSIT * 2);
+        assertEq(launcher.contribution(blue), CAPTAIN_DEPOSIT);
+        assertEq(launcher.contribution(red), CAPTAIN_DEPOSIT);
+        assertTrue(launcher.getGame().triggerScheduled);
+
+        IFlapTriggerService.TriggerRequest memory request =
+            IFlapTriggerService(TRIGGER_SERVICE).getRequest(launcher.autoLaunchRequestId());
+        assertEq(request.executeAfter, launcher.deadline());
+        assertEq(request.requester, address(launcher));
+    }
+
+    function test_InitialTriggerRequestFailureLeavesGamePlayable() public {
+        TugLauncher launcher = _newGame();
+        vm.mockCallRevert(TRIGGER_SERVICE, abi.encodePacked(IFlapTriggerService.requestTrigger.selector), "");
+        _start(launcher);
+        assertEq(launcher.phase(), Phase.BUY_IN);
+        assertFalse(launcher.getGame().triggerScheduled);
+        assertEq(launcher.triggerBudget(), captainFee * 2);
+    }
+
+    function test_TriggerRefundUsesActualPrepaymentsWhenFeeChanges() public {
+        TugLauncher launcher = _newGame();
+        _deposit(launcher, blue, CAPTAIN_DEPOSIT);
+
+        uint256 newFee = 2 * captainFee / 3;
+        vm.mockCall(TRIGGER_SERVICE, abi.encodeCall(IFlapTriggerService.getFee, ()), abi.encode(newFee));
+        vm.mockCall(
+            TRIGGER_SERVICE, newFee, abi.encodePacked(IFlapTriggerService.requestTrigger.selector), abi.encode(42)
+        );
+        vm.prank(red);
+        launcher.depositCaptain{value: CAPTAIN_DEPOSIT + 3 * newFee}();
+        assertEq(launcher.triggerFeeOf(red), 3 * newFee);
+        assertEq(launcher.raised(), CAPTAIN_DEPOSIT * 2);
+
+        vm.warp(launcher.deadline());
+        uint256 unused = launcher.triggerBudget();
+        uint256 blueRefund = unused / 3;
+        assertEq(unused, captainFee + 2 * newFee);
+        assertEq(launcher.triggerFeeRefundable(blue), blueRefund);
+        assertEq(launcher.triggerFeeRefundable(red), unused - blueRefund);
     }
 
     function test_TriggerRejectsNonServiceCaller() public {
@@ -549,9 +602,6 @@ contract TugLauncherForkTest is TugBase {
 
     function test_StaleTriggerRequestDoesNothing() public {
         TugLauncher launcher = _readyToLaunch();
-        uint256 fee = launcher.autoLaunchQuote();
-        vm.prank(bob);
-        launcher.scheduleAutoLaunch{value: fee}();
         uint256 requestId = launcher.autoLaunchRequestId();
         uint256 budget = launcher.triggerBudget();
         vm.warp(launcher.deadline());
@@ -565,7 +615,6 @@ contract TugLauncherForkTest is TugBase {
     function test_MeasureTriggerLaunchAgainstCallbackGasCap() public {
         TugLauncher launcher = _newGame();
         _start(launcher);
-        _scheduleFromBob(launcher);
         _contribute(launcher, alice, Team.BLUE, launcher.minRaise());
         vm.warp(launcher.deadline());
 
@@ -594,11 +643,10 @@ contract TugLauncherForkTest is TugBase {
 
     function test_WithdrawTriggerBudgetAfterLaunch() public {
         TugLauncher launcher = _readyToLaunch();
-        _scheduleFromBob(launcher);
         assertEq(launcher.phase(), Phase.BUY_IN);
 
         vm.expectRevert(ITugLauncher.TriggerBudgetLocked.selector);
-        vm.prank(bob);
+        vm.prank(blue);
         launcher.withdrawTriggerBudget();
 
         vm.expectRevert(ITugLauncher.NotTriggerFunder.selector);
@@ -610,18 +658,33 @@ contract TugLauncherForkTest is TugBase {
         _assertTriggerBudgetWithdrawn(launcher);
 
         vm.expectRevert(ITugLauncher.NothingToClaim.selector);
-        vm.prank(bob);
+        vm.prank(blue);
         launcher.withdrawTriggerBudget();
     }
 
     function test_WithdrawTriggerBudgetWhileRefunding() public {
         TugLauncher launcher = _newGame();
         _start(launcher);
-        _scheduleFromBob(launcher);
 
         vm.warp(launcher.deadline());
         assertEq(launcher.phase(), Phase.REFUNDING);
         _assertTriggerBudgetWithdrawn(launcher);
+    }
+
+    function test_CaptainCanWithdrawUnusedFeesAfterCancellation() public {
+        TugLauncher launcher = _newGame();
+        _deposit(launcher, red, CAPTAIN_DEPOSIT);
+        vm.warp(launcher.getGame().acceptDeadline);
+        launcher.cancel();
+
+        assertEq(launcher.triggerFeeRefundable(red), captainFee);
+        assertEq(launcher.triggerFeeRefundable(blue), 0);
+        uint256 balanceBefore = red.balance;
+        vm.prank(red);
+        launcher.withdrawTriggerBudget();
+        assertEq(red.balance - balanceBefore, captainFee);
+        assertEq(launcher.triggerBudget(), 0);
+        assertEq(launcher.getPlayer(red).refundable, CAPTAIN_DEPOSIT);
     }
 
     function test_RefundRejectsReentrancyAndPaysOnce() public {
@@ -646,7 +709,7 @@ contract TugLauncherForkTest is TugBase {
 
         vm.warp(launcher.getGame().acceptDeadline);
         assertEq(launcher.phase(), Phase.AWAITING_CAPTAINS);
-        (ok, reason) = launcher.canDepositCaptain(blue, CAPTAIN_DEPOSIT);
+        (ok, reason) = launcher.canDepositCaptain(blue, CAPTAIN_DEPOSIT + captainFee);
         _assertGate(ok, reason, ITugLauncher.AcceptWindowClosed.selector);
         vm.expectRevert(reason);
         _deposit(launcher, blue, CAPTAIN_DEPOSIT);
@@ -675,17 +738,17 @@ contract TugLauncherForkTest is TugBase {
         address player,
         uint8 team,
         uint256 amount,
-        bool extends,
+        uint64 expectedExtension,
         uint8 expectedExtensions
     ) private {
         uint64 priorDeadline = launcher.deadline();
         (uint256 pull, uint16 rope, bool wouldExtend) = launcher.previewContribute(team, amount);
-        assertEq(wouldExtend, extends);
+        assertEq(wouldExtend, expectedExtension != 0);
         uint256 priorPull = launcher.pullOf(player);
         _contribute(launcher, player, team, amount);
         assertEq(launcher.pullOf(player) - priorPull, pull);
         assertEq(launcher.ropeBps(), rope);
-        assertEq(launcher.deadline(), extends ? priorDeadline + 30 : priorDeadline);
+        assertEq(launcher.deadline(), priorDeadline + expectedExtension);
         assertEq(launcher.getGame().extensionsUsed, expectedExtensions);
     }
 
@@ -748,23 +811,26 @@ contract TugLauncherForkTest is TugBase {
         emit log_named_string(field, "empty value accepted");
     }
 
-    function _scheduleFromBob(TugLauncher launcher) private {
-        uint256 fee = launcher.autoLaunchQuote();
-        vm.prank(bob);
-        launcher.scheduleAutoLaunch{value: fee}();
-    }
-
     function _assertTriggerBudgetWithdrawn(TugLauncher launcher) private {
         uint256 budget = launcher.triggerBudget();
-        uint256 balanceBefore = bob.balance;
-        assertGt(budget, 0);
+        uint256 blueRefund = budget / 2;
+        uint256 redRefund = budget - blueRefund;
+        assertGt(blueRefund, 0);
+        assertEq(launcher.triggerFeeRefundable(blue), blueRefund);
+        assertEq(launcher.triggerFeeRefundable(red), redRefund);
 
-        vm.expectEmit(true, false, false, true, address(launcher));
-        emit ITugLauncher.TriggerBudgetWithdrawn(bob, budget);
-        vm.prank(bob);
+        uint256 redBalance = red.balance;
+        vm.prank(red);
         launcher.withdrawTriggerBudget();
+        assertEq(red.balance, redBalance + redRefund);
+        assertEq(launcher.triggerFeeRefundable(blue), blueRefund);
 
-        assertEq(bob.balance, balanceBefore + budget);
+        uint256 blueBalance = blue.balance;
+        vm.expectEmit(true, false, false, true, address(launcher));
+        emit ITugLauncher.TriggerBudgetWithdrawn(blue, blueRefund);
+        vm.prank(blue);
+        launcher.withdrawTriggerBudget();
+        assertEq(blue.balance, blueBalance + blueRefund);
         assertEq(launcher.triggerBudget(), 0);
     }
 
