@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
-import {CaptainView, StakerView, VaultView} from "./TugTypes.sol";
+import {CaptainView, StakerView, TeamPair, VaultView} from "./TugTypes.sol";
 
 /// @notice Frontend interface for post-launch staking and BNB tax revenue claims.
 interface ITugVault {
     /// @notice The vault accounted for new revenue and rewards released since the previous sync.
     /// @param revenue Newly received revenue in BNB wei.
     /// @param toCaptains Amount allocated to both captains in BNB wei.
-    /// @param toBlue Released rewards allocated to Blue stakers in BNB wei after redirection.
-    /// @param toRed Released rewards allocated to Red stakers in BNB wei after redirection.
+    /// @param toBlue Released rewards allocated to Blue stakers in BNB wei.
+    /// @param toRed Released rewards allocated to Red stakers in BNB wei.
     /// @param carried Revenue that remains undistributed in BNB wei.
     event Synced(uint256 revenue, uint256 toCaptains, uint256 toBlue, uint256 toRed, uint256 carried);
 
@@ -74,6 +74,10 @@ interface ITugVault {
     /// @notice Account for newly received BNB, start new releases, and distribute released staker rewards.
     function sync() external;
 
+    /// @notice Seed automatic player stakes backed by the launcher's vesting reserve.
+    /// @dev Only the paired launcher can call once.
+    function initializePlayerPools(TeamPair calldata allocation, uint64 vestEnd) external;
+
     /// @notice Read both teams' stake, reward previews, captain ledgers and undistributed revenue.
     /// @return vaultView Current vault snapshot.
     function getVault() external view returns (VaultView memory vaultView);
@@ -97,6 +101,12 @@ interface ITugVault {
     /// @notice Read a team's total in token wei. Reverts with InvalidTeam for any other ID.
     /// @param team Team.BLUE or Team.RED.
     function teamStake(uint8 team) external view returns (uint256);
+    /// @notice Read the unvested player stake for a team, in token wei.
+    function playerTeamStake(uint8 team) external view returns (uint256);
+    /// @notice Read a player's unvested stake, in token wei.
+    function playerStakeOf(address player) external view returns (uint256);
+    /// @notice Read carried BNB rewards for one team after the next sync.
+    function teamCarry(uint8 team) external view returns (uint256);
     /// @notice Read BNB wei claimable by the staker using the same revenue snapshot as claimRewards.
     /// @param staker Wallet to inspect.
     function pendingRewards(address staker) external view returns (uint256);

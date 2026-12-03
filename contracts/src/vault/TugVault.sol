@@ -12,7 +12,7 @@ import {DirectLaunchVaultBase} from "src/flap/DirectLaunchVaultBase.sol";
 import {ApproveAction, FieldDescriptor, VaultMethodSchema, VaultUISchema} from "src/flap/IVaultSchemas.sol";
 import {ITugLauncher} from "src/interfaces/ITugLauncher.sol";
 import {ITugVault} from "src/interfaces/ITugVault.sol";
-import {CaptainView, StakerView, Team, TeamPair, VaultView} from "src/interfaces/TugTypes.sol";
+import {CaptainView, PlayerView, StakerView, Team, TeamPair, VaultView} from "src/interfaces/TugTypes.sol";
 import {TugMath} from "src/libraries/TugMath.sol";
 
 /// @notice Distributes native trading tax to the captains and to stakers on the two teams.
@@ -21,18 +21,24 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
     uint256 private constant PREVIEW_STAKE = 1_000 ether;
     uint256 private constant REWARD_RELEASE_WINDOW = 1 days;
     string private constant SPLIT_DESCRIPTION =
-        "The vault receives 80% of trading tax and deflation receives 20%. Trading tax applies for 30 days after launch. Previously collected tax can still be released and claimed after that. Captains and staker pools split their shares by the final rope. Each staker payout releases over 24 hours. An empty staker pool's share goes to the other pool, and two empty pools carry rewards forward. The launcher holds the token reserve.";
+        "The vault receives 80% of trading tax and deflation receives 20%. Trading tax applies for 30 days after launch. Previously collected tax can still be released and claimed after that. Captains and staker pools split their shares by the final rope. Each team's staker payout releases over 24 hours. Vesting players earn first. Open staking starts earning for its team once player vesting ends. Rewards for a team with no eligible stake carry forward for that team.";
+
+    struct PoolSync {
+        uint256 released;
+        uint256 carry;
+        uint256 toRelease;
+        uint256 earned;
+        uint256 playerAccumulator;
+        uint256 openAccumulator;
+    }
 
     struct RevenueSync {
         uint256 balance;
         uint256 revenue;
         uint256 toCaptains;
-        TeamPair toStakers;
         TeamPair captainAccrued;
-        TeamPair accRewardPerShare;
-        uint256 undistributed;
-        uint256 toRelease;
-        uint256 released;
+        PoolSync blue;
+        PoolSync red;
     }
 
     struct RewardCheckpoint {
@@ -41,16 +47,23 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
         uint256 weightedTotal;
     }
 
+    struct RewardPool {
+        RewardCheckpoint[] checkpoints;
+        uint256 released;
+        uint256 carry;
+        uint256 playerWeight;
+        uint256 playerAccumulator;
+        uint256 openAccumulator;
+    }
+
     address private immutable _factory;
     address public taxToken;
     address public launcher;
     uint16 private _captainShareBps;
     uint16 private _finalBlueShareBps;
     uint256 private _baseline;
-    uint256 private _undistributed;
 
     TeamPair private _totalStaked;
-    TeamPair private _accRewardPerShare;
     TeamPair private _captainAccrued;
     TeamPair private _captainClaimed;
     mapping(address => uint256) public stakeOf;
@@ -60,10 +73,13 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
     mapping(address => uint256) private _rewardDebt;
     mapping(address => uint256) private _owed;
 
-    RewardCheckpoint[] private _rewardCheckpoints;
-    uint256 private _releasedRewards;
+    mapping(uint8 => RewardPool) private _rewardPools;
+    mapping(address => uint256) private _playerRewardsClaimed;
+    uint64 private _playerVestEnd;
+    uint64 private _lastSync;
 
     error OnlyFactory();
+    error OnlyLauncher();
     error InvalidVaultSetup();
 
     constructor(address factory) {
@@ -81,6 +97,14 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
         ITugLauncher game = ITugLauncher(launcher_);
         _captainShareBps = game.getRules().captainShareBps;
         _finalBlueShareBps = game.finalBlueShareBps();
+    }
+
+    function initializePlayerPools(TeamPair calldata allocation, uint64 vestEnd) external {
+        if (msg.sender != launcher) revert OnlyLauncher();
+        if (_playerVestEnd != 0 || vestEnd <= block.timestamp) revert InvalidVaultSetup();
+        _playerVestEnd = vestEnd;
+        _rewardPools[Team.BLUE].playerWeight = allocation.blue;
+        _rewardPools[Team.RED].playerWeight = allocation.red;
     }
 
     receive() external payable {}
@@ -109,9 +133,10 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
         stakeOf[msg.sender] += received;
         if (team == Team.BLUE) _totalStaked.blue += received;
         else _totalStaked.red += received;
-        if (_undistributed != 0) {
-            _startRewardRelease(_undistributed);
-            _undistributed = 0;
+        RewardPool storage pool = _rewardPools[team];
+        if (pool.carry != 0) {
+            _startRewardRelease(pool.checkpoints, pool.carry);
+            pool.carry = 0;
         }
         emit Staked(msg.sender, team, received);
     }
@@ -137,11 +162,13 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
 
     function claimRewards() external nonReentrant {
         _sync();
-        uint8 team = stakerTeam[msg.sender];
+        uint8 team = _effectiveTeam(msg.sender);
         _settle(msg.sender, team);
-        uint256 rewards = _owed[msg.sender];
+        uint256 playerRewards = _playerRewards(msg.sender, _rewardPools[team].playerAccumulator);
+        uint256 rewards = _owed[msg.sender] + playerRewards;
         if (rewards == 0) revert NothingToClaim();
         _owed[msg.sender] = 0;
+        _playerRewardsClaimed[msg.sender] += playerRewards;
         _payBnb(msg.sender, rewards);
         emit RewardsClaimed(msg.sender, team, rewards);
     }
@@ -165,19 +192,20 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
         (, uint256 stakerPortion) = TugMath.split(1 ether, _captainShareBps);
         (uint256 blue, uint256 red) = TugMath.split(stakerPortion, _finalBlueShareBps);
         TeamPair memory staked = _totalStaked;
-
         vaultView.teamStaked = staked;
-        vaultView.rewardPer1000NewTokensPerBnb = TeamPair({
-            blue: FixedPointMathLib.fullMulDiv(
-                staked.red == 0 ? stakerPortion : blue, PREVIEW_STAKE, staked.blue + PREVIEW_STAKE
-            ),
-            red: FixedPointMathLib.fullMulDiv(
-                staked.blue == 0 ? stakerPortion : red, PREVIEW_STAKE, staked.red + PREVIEW_STAKE
-            )
-        });
+        vaultView.rewardPer1000NewTokensPerBnb =
+            TeamPair(_previewOpenRate(Team.BLUE, blue, staked.blue), _previewOpenRate(Team.RED, red, staked.red));
         vaultView.captainAccrued = preview.captainAccrued;
         vaultView.captainClaimed = _captainClaimed;
-        vaultView.undistributed = preview.undistributed;
+        vaultView.undistributed = preview.blue.carry + preview.red.carry;
+    }
+
+    function _previewOpenRate(uint8 team, uint256 revenue, uint256 openStake) private view returns (uint256) {
+        if (_rewardPools[team].playerWeight != 0 && block.timestamp < _playerVestEnd) {
+            uint256 vestingSeconds = FixedPointMathLib.min(_playerVestEnd - block.timestamp, REWARD_RELEASE_WINDOW);
+            revenue -= FixedPointMathLib.fullMulDiv(revenue, vestingSeconds, REWARD_RELEASE_WINDOW);
+        }
+        return FixedPointMathLib.fullMulDiv(revenue, PREVIEW_STAKE, openStake + PREVIEW_STAKE);
     }
 
     function getStaker(address staker) external view returns (StakerView memory stakerView) {
@@ -204,12 +232,43 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
         return _forTeam(_totalStaked, team);
     }
 
+    function playerTeamStake(uint8 team) external view returns (uint256) {
+        _validateTeam(team);
+        uint256 amount = _rewardPools[team].playerWeight;
+        if (block.timestamp >= _playerVestEnd || amount == 0) return 0;
+        ITugLauncher game = ITugLauncher(launcher);
+        (, uint256 vesting) = TugMath.split(amount, game.playerUnlockBps());
+        uint256 duration = game.playerVestDuration();
+        return vesting - TugMath.vested(vesting, _playerVestEnd - duration, duration, block.timestamp);
+    }
+
+    function playerStakeOf(address player) external view returns (uint256) {
+        PlayerView memory allocation = ITugLauncher(launcher).getPlayer(player);
+        return allocation.baseEntitlement + allocation.bonusEntitlement - allocation.vested;
+    }
+
+    function teamCarry(uint8 team) external view returns (uint256) {
+        _validateTeam(team);
+        RevenueSync memory preview = _previewSync();
+        return team == Team.BLUE ? preview.blue.carry : preview.red.carry;
+    }
+
     function pendingRewards(address staker) public view returns (uint256) {
-        uint256 owed = _owed[staker];
-        uint256 staked = stakeOf[staker];
-        if (staked == 0) return owed;
-        uint256 accumulator = _forTeam(_previewSync().accRewardPerShare, stakerTeam[staker]);
-        return owed + FixedPointMathLib.fullMulDiv(staked, accumulator - _rewardDebt[staker], REWARD_SCALE);
+        uint8 team = _effectiveTeam(staker);
+        if (team == Team.NONE) return 0;
+        RevenueSync memory preview = _previewSync();
+        PoolSync memory pool = team == Team.BLUE ? preview.blue : preview.red;
+        uint256 openRewards =
+            FixedPointMathLib.fullMulDiv(stakeOf[staker], pool.openAccumulator - _rewardDebt[staker], REWARD_SCALE);
+        return _owed[staker] + openRewards + _playerRewards(staker, pool.playerAccumulator);
+    }
+
+    function _playerRewards(address player, uint256 accumulator) private view returns (uint256) {
+        if (accumulator == 0) return 0;
+        PlayerView memory allocation = ITugLauncher(launcher).getPlayer(player);
+        return FixedPointMathLib.fullMulDiv(
+            allocation.baseEntitlement + allocation.bonusEntitlement, accumulator, REWARD_SCALE
+        ) - _playerRewardsClaimed[player];
     }
 
     function pendingCaptain(address captain) external view returns (uint256) {
@@ -236,7 +295,7 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
 
         VaultMethodSchema memory stakeMethod;
         stakeMethod.name = "stake";
-        stakeMethod.description = "Stake tokens on Blue or Red";
+        stakeMethod.description = "Stake unlocked tokens on Blue or Red to earn after player vesting ends";
         stakeMethod.isWriteMethod = true;
         stakeMethod.inputs = new FieldDescriptor[](2);
         stakeMethod.inputs[0] = FieldDescriptor("amount", "uint256", "Tokens to stake", 18);
@@ -263,7 +322,7 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
 
     /// @notice Version of this vault implementation for Guardian upgrades.
     function version() external pure returns (string memory) {
-        return "v1.1.0";
+        return "v2.0.0";
     }
 
     function _previewSync() private view returns (RevenueSync memory next) {
@@ -276,47 +335,70 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
         next.captainAccrued = _captainAccrued;
         next.captainAccrued.blue += blueCaptain;
         next.captainAccrued.red += redCaptain;
-        next.accRewardPerShare = _accRewardPerShare;
+        (uint256 blueShare, uint256 redShare) = TugMath.split(stakerPart, _finalBlueShareBps);
+        next.blue = _previewPool(Team.BLUE, blueShare, _totalStaked.blue);
+        next.red = _previewPool(Team.RED, redShare, _totalStaked.red);
+    }
 
-        next.released = _releasedAt(block.timestamp);
-        uint256 available = next.released - _releasedRewards;
-        TeamPair memory staked = _totalStaked;
-        if (staked.blue == 0 && staked.red == 0) {
-            next.undistributed = _undistributed + stakerPart + available;
-            return next;
+    function _previewPool(uint8 team, uint256 revenue, uint256 openStake) private view returns (PoolSync memory next) {
+        RewardPool storage pool = _rewardPools[team];
+        next.released = _releasedAt(pool.checkpoints, block.timestamp);
+        next.playerAccumulator = pool.playerAccumulator;
+        next.openAccumulator = pool.openAccumulator;
+        uint256 openRelease = next.released - pool.released;
+        uint64 vestEnd = _playerVestEnd;
+
+        if (pool.playerWeight != 0 && _lastSync < vestEnd) {
+            // When a sync crosses vest end, checkpoints still all start before that boundary.
+            uint256 releasedToPlayers =
+                block.timestamp <= vestEnd ? next.released : _releasedAt(pool.checkpoints, vestEnd);
+            uint256 playerRelease = releasedToPlayers - pool.released;
+            openRelease -= playerRelease;
+            next.earned = playerRelease;
+            // All players vest by the same fractions, so their relative weights stay fixed.
+            next.playerAccumulator += FixedPointMathLib.fullMulDiv(playerRelease, REWARD_SCALE, pool.playerWeight);
         }
-        next.toRelease = stakerPart + _undistributed;
 
-        if (staked.blue == 0) next.toStakers.red = available;
-        else if (staked.red == 0) next.toStakers.blue = available;
-        else (next.toStakers.blue, next.toStakers.red) = TugMath.split(available, _finalBlueShareBps);
-
-        if (staked.blue != 0) {
-            next.accRewardPerShare.blue += FixedPointMathLib.fullMulDiv(next.toStakers.blue, REWARD_SCALE, staked.blue);
+        uint256 carry = pool.carry + revenue;
+        if (openStake != 0) {
+            next.earned += openRelease;
+            next.openAccumulator += FixedPointMathLib.fullMulDiv(openRelease, REWARD_SCALE, openStake);
+        } else {
+            carry += openRelease;
         }
-        if (staked.red != 0) {
-            next.accRewardPerShare.red += FixedPointMathLib.fullMulDiv(next.toStakers.red, REWARD_SCALE, staked.red);
+
+        if (openStake != 0 || (block.timestamp < vestEnd && pool.playerWeight != 0)) {
+            next.toRelease = carry;
+        } else {
+            next.carry = carry;
         }
     }
 
     function _sync() private {
         RevenueSync memory next = _previewSync();
         _baseline = next.balance;
-        _undistributed = next.undistributed;
         _captainAccrued = next.captainAccrued;
-        _accRewardPerShare = next.accRewardPerShare;
-        _releasedRewards = next.released;
-        if (next.toRelease != 0) _startRewardRelease(next.toRelease);
-        emit Synced(next.revenue, next.toCaptains, next.toStakers.blue, next.toStakers.red, next.undistributed);
+        _lastSync = uint64(block.timestamp);
+        _commitPool(_rewardPools[Team.BLUE], next.blue);
+        _commitPool(_rewardPools[Team.RED], next.red);
+        emit Synced(next.revenue, next.toCaptains, next.blue.earned, next.red.earned, next.blue.carry + next.red.carry);
     }
 
-    function _startRewardRelease(uint256 amount) private {
+    function _commitPool(RewardPool storage pool, PoolSync memory next) private {
+        pool.released = next.released;
+        pool.carry = next.carry;
+        pool.playerAccumulator = next.playerAccumulator;
+        pool.openAccumulator = next.openAccumulator;
+        if (next.toRelease != 0) _startRewardRelease(pool.checkpoints, next.toRelease);
+    }
+
+    function _startRewardRelease(RewardCheckpoint[] storage checkpoints, uint256 amount) private {
         uint256 timestamp = block.timestamp;
         uint256 total = amount;
         uint256 weightedTotal = amount * timestamp;
-        uint256 length = _rewardCheckpoints.length;
+        uint256 length = checkpoints.length;
         if (length != 0) {
-            RewardCheckpoint storage latest = _rewardCheckpoints[length - 1];
+            RewardCheckpoint storage latest = checkpoints[length - 1];
             total += latest.total;
             weightedTotal += latest.weightedTotal;
             if (latest.timestamp == timestamp) {
@@ -325,13 +407,13 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
                 return;
             }
         }
-        _rewardCheckpoints.push(RewardCheckpoint(timestamp, total, weightedTotal));
+        checkpoints.push(RewardCheckpoint(timestamp, total, weightedTotal));
     }
 
-    function _releasedAt(uint256 timestamp) private view returns (uint256) {
-        uint256 length = _rewardCheckpoints.length;
+    function _releasedAt(RewardCheckpoint[] storage checkpoints, uint256 timestamp) private view returns (uint256) {
+        uint256 length = checkpoints.length;
         if (length == 0) return 0;
-        RewardCheckpoint storage latest = _rewardCheckpoints[length - 1];
+        RewardCheckpoint storage latest = checkpoints[length - 1];
         if (latest.timestamp + REWARD_RELEASE_WINDOW <= timestamp) return latest.total;
 
         // Find the first release whose full window has not yet elapsed.
@@ -339,14 +421,14 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
         uint256 high = length - 1;
         while (low < high) {
             uint256 mid = (low + high) / 2;
-            if (_rewardCheckpoints[mid].timestamp + REWARD_RELEASE_WINDOW <= timestamp) low = mid + 1;
+            if (checkpoints[mid].timestamp + REWARD_RELEASE_WINDOW <= timestamp) low = mid + 1;
             else high = mid;
         }
 
         uint256 maturedTotal = 0;
         uint256 maturedWeightedTotal = 0;
         if (low != 0) {
-            RewardCheckpoint storage matured = _rewardCheckpoints[low - 1];
+            RewardCheckpoint storage matured = checkpoints[low - 1];
             maturedTotal = matured.total;
             maturedWeightedTotal = matured.weightedTotal;
         }
@@ -358,7 +440,7 @@ contract TugVault is DirectLaunchVaultBase, Initializable, ReentrancyGuard, ITug
     }
 
     function _settle(address staker, uint8 team) private {
-        uint256 accumulator = _forTeam(_accRewardPerShare, team);
+        uint256 accumulator = _rewardPools[team].openAccumulator;
         uint256 earned = FixedPointMathLib.fullMulDiv(stakeOf[staker], accumulator - _rewardDebt[staker], REWARD_SCALE);
         _rewardDebt[staker] = accumulator;
         if (earned != 0) _owed[staker] += earned;

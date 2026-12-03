@@ -185,8 +185,7 @@ contract DemoGame is TugScript {
         for (uint256 i; i < players.length; ++i) {
             address account = players[i].signer.account;
             (bool ok, bytes4 reason) = game.canClaim(account);
-            bool claimed = reason == ITugLauncher.NothingToClaim.selector && game.getPlayer(account).claimed != 0;
-            TugScriptErrors.check(ok || claimed, reason);
+            TugScriptErrors.check(ok || reason == ITugLauncher.NothingToClaim.selector, reason);
             TugScriptErrors.check(vault.getStaker(account).team == players[i].team, ITugVault.WrongTeam.selector);
         }
         for (uint256 i; i < players.length; ++i) {
@@ -334,7 +333,7 @@ contract DemoGame is TugScript {
         uint256 amount = allocation - staked;
         uint256 balance = token.balanceOf(account);
         if (amount > balance) amount = balance;
-        TugScriptErrors.check(amount != 0, ITugVault.ZeroAmount.selector);
+        if (amount == 0) return;
         _approve(player.signer, token, address(vault), amount);
         _send(player.signer, address(vault), abi.encodeCall(ITugVault.stake, (amount, player.team)), 0);
         console2.log("Simulated total stake (token wei)", account, vault.stakeOf(account));

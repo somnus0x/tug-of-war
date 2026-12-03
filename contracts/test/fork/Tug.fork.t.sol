@@ -11,7 +11,7 @@ import {IPortalFloor} from "src/interfaces/IPortalFloor.sol";
 import {ITugLauncher} from "src/interfaces/ITugLauncher.sol";
 import {ITugLauncherFactory} from "src/interfaces/ITugLauncherFactory.sol";
 import {ITugVault} from "src/interfaces/ITugVault.sol";
-import {Phase, Team, TeamPair, TugConfig, VaultView} from "src/interfaces/TugTypes.sol";
+import {Phase, PlayerView, Team, TeamPair, TugConfig, VaultView} from "src/interfaces/TugTypes.sol";
 import {TugLauncher} from "src/launcher/TugLauncher.sol";
 import {TugLauncherFactory} from "src/launcher/TugLauncherFactory.sol";
 import {TugMath} from "src/libraries/TugMath.sol";
@@ -52,7 +52,7 @@ contract TugForkTest is TugBase {
     address private constant DISPATCHER = address(0xBEEF);
 
     function test_FullJourneyTradesTaxAndPaysStakersAndCaptains() public {
-        (TugLauncher game, TugVault vault) = _launchDefaultGame();
+        (TugLauncher game, TugVault vault) = _launchAfterPlayerVesting();
         IERC20 token = IERC20(game.token());
         assertEq(vault.launcher(), address(game));
         assertEq(vault.taxToken(), address(token));
@@ -174,7 +174,7 @@ contract TugForkTest is TugBase {
     }
 
     function test_UnequalTeamStakeKeepsTheFixedRopeSplit() public {
-        (TugLauncher game, TugVault vault) = _launchDefaultGame();
+        (TugLauncher game, TugVault vault) = _launchAfterPlayerVesting();
         assertEq(game.finalBlueShareBps(), 7_000);
         _claimAndStake(game, vault, alice, Team.BLUE, 1_000 ether);
         _claimAndStake(game, vault, bob, Team.RED, 4_000 ether);
@@ -189,8 +189,54 @@ contract TugForkTest is TugBase {
         assertEq(address(vault).balance, 0);
     }
 
-    function test_EmptyTeamsCarryOrRedirectRevenueAndDoNotPayCaptainsTwice() public {
+    function test_VestingPlayerPoolEarnsBeforeOpenStaking() public {
         (TugLauncher game, TugVault vault) = _launchDefaultGame();
+        address openStaker = address(0xA7);
+        PlayerView memory player = game.getPlayer(alice);
+        uint256 allocation = player.baseEntitlement + player.bonusEntitlement;
+        uint256 playerStake = allocation - player.vested;
+        assertEq(vault.playerStakeOf(alice), playerStake);
+        assertGt(vault.playerTeamStake(Team.BLUE), playerStake);
+        assertEq(vault.getVault().rewardPer1000NewTokensPerBnb.blue, 0);
+        vm.expectRevert(TugVault.OnlyLauncher.selector);
+        vault.initializePlayerPools(TeamPair(1 ether, 1 ether), player.vestEnd);
+
+        IERC20 token = IERC20(game.token());
+        vm.startPrank(alice);
+        game.claim();
+        assertTrue(token.transfer(openStaker, 1_000 ether));
+        vm.stopPrank();
+
+        vm.warp(player.vestEnd - 12 hours);
+        assertEq(vault.getVault().rewardPer1000NewTokensPerBnb.blue, 0.28 ether);
+        assertEq(vault.getVault().rewardPer1000NewTokensPerBnb.red, 0.12 ether);
+        vm.startPrank(openStaker);
+        token.approve(address(vault), 1_000 ether);
+        vault.stake(1_000 ether, Team.BLUE);
+        vm.stopPrank();
+
+        assertEq(vault.getVault().rewardPer1000NewTokensPerBnb.blue, 0.14 ether);
+        _sendRevenue(vault, 1 ether);
+        vault.sync();
+        assertEq(vault.pendingRewards(alice), 0);
+        assertEq(vault.pendingRewards(openStaker), 0);
+
+        vm.warp(player.vestEnd);
+        PlayerView memory captain = game.getPlayer(blue);
+        uint256 expected = 0.28 ether * allocation / (allocation + captain.baseEntitlement + captain.bonusEntitlement);
+        assertApproxEqAbs(vault.pendingRewards(alice), expected, 2);
+        assertEq(vault.pendingRewards(openStaker), 0);
+        assertEq(vault.playerStakeOf(alice), 0);
+        assertEq(vault.playerTeamStake(Team.BLUE), 0);
+
+        vm.warp(player.vestEnd + 12 hours);
+        assertApproxEqAbs(vault.pendingRewards(alice), expected, 2);
+        _claimStaker(vault, openStaker, 0.28 ether);
+        _claimStaker(vault, alice, vault.pendingRewards(alice));
+    }
+
+    function test_EmptyTeamsCarryTheirOwnRevenueAndDoNotPayCaptainsTwice() public {
+        (TugLauncher game, TugVault vault) = _launchAfterPlayerVesting();
         _sendRevenue(vault, 2 ether);
         assertEq(vault.getVault().undistributed, 1.6 ether);
         vault.sync();
@@ -199,35 +245,36 @@ contract TugForkTest is TugBase {
         assertEq(vault.getVault().undistributed, 1.6 ether);
 
         _claimAndStake(game, vault, alice, Team.BLUE, 1_000 ether);
-        assertEq(vault.getVault().undistributed, 0);
+        assertEq(vault.teamCarry(Team.BLUE), 0);
+        assertEq(vault.teamCarry(Team.RED), 0.48 ether);
         assertEq(vault.pendingRewards(alice), 0);
         vm.warp(vm.getBlockTimestamp() + 1 days);
-        _claimStaker(vault, alice, 1.6 ether);
+        _claimStaker(vault, alice, 1.12 ether);
         assertEq(vault.pendingCaptain(blue), 0);
         assertEq(vault.pendingCaptain(red), 0);
 
-        // Another BNB arrives while Red is empty. Removing stake settles the whole staker share.
+        // Another BNB arrives while Red is empty. Removing stake settles Blue's released share.
         _accrueRevenue(vault, 1 ether);
-        assertEq(vault.pendingRewards(alice), 0.8 ether);
+        assertEq(vault.pendingRewards(alice), 0.56 ether);
         uint256 beforeBalance = alice.balance;
         vm.prank(alice);
         vault.unstake(400 ether);
         assertEq(alice.balance, beforeBalance);
-        _claimStaker(vault, alice, 0.8 ether);
+        _claimStaker(vault, alice, 0.56 ether);
         assertEq(vault.teamStake(Team.BLUE), 600 ether);
 
         _claimAndStake(game, vault, bob, Team.RED, 4_000 ether);
         assertEq(vault.pendingRewards(bob), 0);
         _accrueRevenue(vault, 1 ether);
         _claimStaker(vault, alice, 0.56 ether - 1);
-        _claimStaker(vault, bob, 0.24 ether);
+        _claimStaker(vault, bob, 0.96 ether);
         _claimCaptain(vault, blue, 0.28 ether);
         _claimCaptain(vault, red, 0.12 ether);
         assertEq(address(vault).balance, 1);
     }
 
     function test_OverlappingPayoutsStartAtRecognitionAndAccrueOnlyDuringStake() public {
-        (TugLauncher game, TugVault vault) = _launchDefaultGame();
+        (TugLauncher game, TugVault vault) = _launchAfterPlayerVesting();
         _claimAndStake(game, vault, alice, Team.BLUE, 1_000 ether);
         uint256 start = vm.getBlockTimestamp();
         _sendRevenue(vault, 1 ether);
@@ -240,27 +287,27 @@ contract TugForkTest is TugBase {
         _sendRevenue(vault, 0.5 ether);
         vault.sync();
         _claimAndStake(game, vault, bob, Team.RED, 2_000 ether);
-        assertEq(vault.pendingRewards(alice), 0.4 ether);
+        assertEq(vault.pendingRewards(alice), 0.28 ether);
         assertEq(vault.pendingRewards(bob), 0);
 
         vm.warp(start + 18 hours);
-        assertEq(vault.pendingRewards(alice), 0.68 ether);
+        assertEq(vault.pendingRewards(alice), 0.56 ether);
         assertEq(vault.pendingRewards(bob), 0.12 ether);
 
         vm.warp(start + 1 days);
-        assertEq(vault.pendingRewards(alice), 0.96 ether);
+        assertEq(vault.pendingRewards(alice), 0.84 ether);
         assertEq(vault.pendingRewards(bob), 0.24 ether);
 
         vm.warp(start + 36 hours);
-        _claimStaker(vault, alice, 1.24 ether);
-        _claimStaker(vault, bob, 0.36 ether);
+        _claimStaker(vault, alice, 1.12 ether);
+        _claimStaker(vault, bob, 0.48 ether);
         _claimCaptain(vault, blue, 0.28 ether);
         _claimCaptain(vault, red, 0.12 ether);
         assertEq(address(vault).balance, 0);
     }
 
     function test_ReleaseDuringEmptyIntervalCarriesIntoFreshWindow() public {
-        (TugLauncher game, TugVault vault) = _launchDefaultGame();
+        (TugLauncher game, TugVault vault) = _launchAfterPlayerVesting();
         _claimAndStake(game, vault, alice, Team.BLUE, 1_000 ether);
         uint256 start = vm.getBlockTimestamp();
         _sendRevenue(vault, 1 ether);
@@ -269,21 +316,21 @@ contract TugForkTest is TugBase {
         vm.warp(start + 12 hours);
         vm.prank(alice);
         vault.unstake(1_000 ether);
-        assertEq(vault.pendingRewards(alice), 0.4 ether);
+        assertEq(vault.pendingRewards(alice), 0.28 ether);
 
         vm.warp(start + 1 days);
-        assertEq(vault.getVault().undistributed, 0.4 ether);
+        assertEq(vault.getVault().undistributed, 0.52 ether);
         _claimAndStake(game, vault, bob, Team.RED, 2_000 ether);
-        assertEq(vault.getVault().undistributed, 0);
+        assertEq(vault.getVault().undistributed, 0.28 ether);
         assertEq(vault.pendingRewards(bob), 0);
 
         vm.warp(start + 2 days);
-        _claimStaker(vault, alice, 0.4 ether);
-        _claimStaker(vault, bob, 0.4 ether);
+        _claimStaker(vault, alice, 0.28 ether);
+        _claimStaker(vault, bob, 0.24 ether);
     }
 
     function test_StakerThatCannotReceiveBnbCanWithdrawAllTokens() public {
-        (TugLauncher game, TugVault vault) = _launchDefaultGame();
+        (TugLauncher game, TugVault vault) = _launchAfterPlayerVesting();
         NonPayableStaker staker = new NonPayableStaker();
         IERC20 token = IERC20(game.token());
         uint256 stakeAmount = 1_000 ether;
@@ -294,14 +341,14 @@ contract TugForkTest is TugBase {
 
         staker.stake(vault, stakeAmount);
         _accrueRevenue(vault, 1 ether);
-        assertEq(vault.pendingRewards(address(staker)), 0.8 ether);
+        assertEq(vault.pendingRewards(address(staker)), 0.56 ether);
         staker.stake(vault, stakeAmount);
         staker.unstake(vault, stakeAmount * 2);
 
         assertEq(token.balanceOf(address(staker)), stakeAmount * 2);
         assertEq(vault.stakeOf(address(staker)), 0);
-        assertEq(vault.pendingRewards(address(staker)), 0.8 ether);
-        assertEq(vault.getStaker(address(staker)).pendingRewards, 0.8 ether);
+        assertEq(vault.pendingRewards(address(staker)), 0.56 ether);
+        assertEq(vault.getStaker(address(staker)).pendingRewards, 0.56 ether);
 
         // A failed claim must also roll back the sync of revenue that arrived since unstaking.
         _sendRevenue(vault, 1 ether);
@@ -314,29 +361,29 @@ contract TugForkTest is TugBase {
         assertEq(address(staker).balance, 0);
         assertEq(token.balanceOf(address(staker)), stakeAmount * 2);
         assertEq(vault.stakeOf(address(staker)), 0);
-        assertEq(vault.getStaker(address(staker)).pendingRewards, 0.8 ether);
+        assertEq(vault.getStaker(address(staker)).pendingRewards, 0.56 ether);
         assertEq(abi.encode(vault.getVault()), abi.encode(beforeClaim));
 
         vm.expectEmit(false, false, false, true, address(vault));
-        emit ITugVault.Synced(1 ether, 0.2 ether, 0, 0, 0.8 ether);
+        emit ITugVault.Synced(1 ether, 0.2 ether, 0, 0, 1.04 ether);
         vault.sync();
     }
 
     function test_NewStakePreviewsEvaluateEachTeamIndependentlyAndExcludeCarry() public {
-        (TugLauncher game, TugVault vault) = _launchDefaultGame();
+        (TugLauncher game, TugVault vault) = _launchAfterPlayerVesting();
         _sendRevenue(vault, 2 ether);
         VaultView memory preview = vault.getVault();
         assertEq(preview.undistributed, 1.6 ether);
-        assertEq(preview.rewardPer1000NewTokensPerBnb.blue, 0.8 ether);
-        assertEq(preview.rewardPer1000NewTokensPerBnb.red, 0.8 ether);
+        assertEq(preview.rewardPer1000NewTokensPerBnb.blue, 0.56 ether);
+        assertEq(preview.rewardPer1000NewTokensPerBnb.red, 0.24 ether);
 
         _claimAndStake(game, vault, alice, Team.BLUE, 1_000 ether);
         preview = vault.getVault();
-        assertEq(preview.rewardPer1000NewTokensPerBnb.blue, 0.4 ether);
+        assertEq(preview.rewardPer1000NewTokensPerBnb.blue, 0.28 ether);
         assertEq(preview.rewardPer1000NewTokensPerBnb.red, 0.24 ether);
         vm.warp(vm.getBlockTimestamp() + 1 days);
-        assertEq(vault.getStaker(alice).pendingRewards, 1.6 ether);
-        assertEq(vault.pendingRewards(alice), 1.6 ether);
+        assertEq(vault.getStaker(alice).pendingRewards, 1.12 ether);
+        assertEq(vault.pendingRewards(alice), 1.12 ether);
         assertEq(vault.getCaptain(blue).claimable, 0.28 ether);
         assertEq(vault.pendingCaptain(blue), 0.28 ether);
 
@@ -344,7 +391,7 @@ contract TugForkTest is TugBase {
         preview = vault.getVault();
         assertEq(preview.rewardPer1000NewTokensPerBnb.blue, 0.28 ether);
         assertEq(preview.rewardPer1000NewTokensPerBnb.red, 0.06 ether);
-        _claimStaker(vault, alice, 1.6 ether);
+        _claimStaker(vault, alice, 1.12 ether);
         _claimCaptain(vault, blue, 0.28 ether);
     }
 
@@ -357,26 +404,26 @@ contract TugForkTest is TugBase {
     }
 
     function test_ZeroValuePingDoesNotRecognizePriorPayoutsAsRevenue() public {
-        (TugLauncher game, TugVault vault) = _launchDefaultGame();
+        (TugLauncher game, TugVault vault) = _launchAfterPlayerVesting();
         _claimAndStake(game, vault, alice, Team.BLUE, 1_000 ether);
         _accrueRevenue(vault, 1 ether);
-        _claimStaker(vault, alice, 0.8 ether);
+        _claimStaker(vault, alice, 0.56 ether);
         _claimCaptain(vault, blue, 0.14 ether);
         _sendRevenue(vault, 0);
 
         vm.expectEmit(false, false, false, true, address(vault));
-        emit ITugVault.Synced(0, 0, 0, 0, 0);
+        emit ITugVault.Synced(0, 0, 0, 0, 0.24 ether);
         vault.sync();
         assertEq(vault.pendingRewards(alice), 0);
         assertEq(vault.pendingCaptain(blue), 0);
         _claimCaptain(vault, red, 0.06 ether);
-        assertEq(address(vault).balance, 0);
+        assertEq(address(vault).balance, 0.24 ether);
 
         _accrueRevenue(vault, 1 ether);
-        _claimStaker(vault, alice, 0.8 ether);
+        _claimStaker(vault, alice, 0.56 ether);
         _claimCaptain(vault, blue, 0.14 ether);
         _claimCaptain(vault, red, 0.06 ether);
-        assertEq(address(vault).balance, 0);
+        assertEq(address(vault).balance, 0.48 ether);
     }
 
     function test_VaultFactoryRefusesLauncherFromAnotherFactory() public {
@@ -527,6 +574,11 @@ contract TugForkTest is TugBase {
         assertTrue(game.launched());
     }
 
+    function _launchAfterPlayerVesting() private returns (TugLauncher game, TugVault vault) {
+        (game, vault) = _launchDefaultGame();
+        vm.warp(game.getPlayer(alice).vestEnd);
+    }
+
     function _launchDefaultGame() private returns (TugLauncher game, TugVault vault) {
         game = _newGame();
         _start(game);
@@ -561,15 +613,17 @@ contract TugForkTest is TugBase {
         (uint256 earlyCaptain, uint256 carry) = TugMath.split(earlyRevenue, captainShare);
         (uint256 sharedCaptain, uint256 sharedStaker) = TugMath.split(sharedRevenue, captainShare);
         uint16 rope = game.finalBlueShareBps();
-        (uint256 earlyBlueCaptain, uint256 earlyRedCaptain) = TugMath.split(earlyCaptain, rope);
-        (uint256 sharedBlueCaptain, uint256 sharedRedCaptain) = TugMath.split(sharedCaptain, rope);
-        (uint256 blueStaker, uint256 redStaker) = TugMath.split(sharedStaker, rope);
+        {
+            (uint256 earlyBlueCaptain, uint256 earlyRedCaptain) = TugMath.split(earlyCaptain, rope);
+            (uint256 sharedBlueCaptain, uint256 sharedRedCaptain) = TugMath.split(sharedCaptain, rope);
+            _claimCaptain(vault, blue, earlyBlueCaptain + sharedBlueCaptain);
+            _claimCaptain(vault, red, earlyRedCaptain + sharedRedCaptain);
+        }
 
-        _claimCaptain(vault, blue, earlyBlueCaptain + sharedBlueCaptain);
-        _claimCaptain(vault, red, earlyRedCaptain + sharedRedCaptain);
-        // The initial carry finished releasing while Blue was the only staker.
-        _claimStaker(vault, alice, carry + blueStaker);
-        _claimStaker(vault, bob, redStaker);
+        (uint256 blueStaker, uint256 redStaker) = TugMath.split(sharedStaker, rope);
+        (uint256 earlyBlueStaker, uint256 earlyRedStaker) = TugMath.split(carry, rope);
+        _claimStaker(vault, alice, earlyBlueStaker + blueStaker);
+        _claimStaker(vault, bob, earlyRedStaker + redStaker);
     }
 
     function _sendRevenue(TugVault vault, uint256 amount) private {

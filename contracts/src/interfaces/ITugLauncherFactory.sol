@@ -41,6 +41,10 @@ interface ITugLauncherFactory {
     error BlockedTokenNameOrSymbol();
     /// @notice Flap's token name screening could not return a valid result.
     error NameScreeningUnavailable();
+    /// @notice The player unlock percentage exceeds the factory limit.
+    error PlayerUnlockOutOfRange();
+    /// @notice The player vesting duration is outside the factory range.
+    error PlayerVestDurationOutOfRange();
     /// @notice The captain minimum deposit exceeds the wallet cap in BNB wei.
     error CaptainDepositExceedsWalletCap();
     /// @notice The configured minimum raise is zero BNB wei.

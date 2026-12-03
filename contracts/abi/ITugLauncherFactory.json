@@ -88,6 +88,16 @@
             "name": "captainShareBps",
             "type": "uint16",
             "internalType": "uint16"
+          },
+          {
+            "name": "playerUnlockBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "playerVestDuration",
+            "type": "uint64",
+            "internalType": "uint64"
           }
         ]
       }
@@ -182,6 +192,16 @@
             "name": "captainShareBps",
             "type": "uint16",
             "internalType": "uint16"
+          },
+          {
+            "name": "playerUnlockBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "playerVestDuration",
+            "type": "uint64",
+            "internalType": "uint64"
           }
         ]
       }
@@ -420,6 +440,40 @@
             "name": "creationFloorAvailable",
             "type": "bool",
             "internalType": "bool"
+          },
+          {
+            "name": "playerUnlockBps",
+            "type": "tuple",
+            "internalType": "struct BpsRange",
+            "components": [
+              {
+                "name": "min",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "max",
+                "type": "uint16",
+                "internalType": "uint16"
+              }
+            ]
+          },
+          {
+            "name": "playerVestDuration",
+            "type": "tuple",
+            "internalType": "struct DurationRange",
+            "components": [
+              {
+                "name": "min",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "max",
+                "type": "uint64",
+                "internalType": "uint64"
+              }
+            ]
           }
         ]
       }
@@ -572,6 +626,16 @@
             "name": "captainShareBps",
             "type": "uint16",
             "internalType": "uint16"
+          },
+          {
+            "name": "playerUnlockBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "playerVestDuration",
+            "type": "uint64",
+            "internalType": "uint64"
           }
         ]
       }
@@ -710,6 +774,16 @@
   {
     "type": "error",
     "name": "NonCanonicalConfig",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "PlayerUnlockOutOfRange",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "PlayerVestDurationOutOfRange",
     "inputs": []
   },
   {

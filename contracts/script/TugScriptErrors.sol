@@ -65,6 +65,8 @@ library TugScriptErrors {
         if (reason == ITugLauncherFactory.InvalidCaptainMinDeposit.selector) return "InvalidCaptainMinDeposit";
         if (reason == ITugLauncherFactory.BlockedTokenNameOrSymbol.selector) return "BlockedTokenNameOrSymbol";
         if (reason == ITugLauncherFactory.NameScreeningUnavailable.selector) return "NameScreeningUnavailable";
+        if (reason == ITugLauncherFactory.PlayerUnlockOutOfRange.selector) return "PlayerUnlockOutOfRange";
+        if (reason == ITugLauncherFactory.PlayerVestDurationOutOfRange.selector) return "PlayerVestDurationOutOfRange";
         if (reason == ITugLauncherFactory.CaptainDepositExceedsWalletCap.selector) {
             return "CaptainDepositExceedsWalletCap";
         }

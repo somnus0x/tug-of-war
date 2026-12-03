@@ -113,6 +113,7 @@ contract ScriptsForkTest is Test {
     function _realGame() private {
         _configure("Tug Main", 0.1 ether, 120);
         vm.setEnv("DURATION", "600");
+        vm.setEnv("PLAYER_UNLOCK_BPS", "0");
         vm.setEnv("DEPOSIT_CAPTAINS", "true");
         vm.setEnv("GAME_MODE", "launch");
 
@@ -127,14 +128,15 @@ contract ScriptsForkTest is Test {
         assertEq(state.config.salt, salt);
         assertEq(state.config.duration, 600);
         assertEq(state.config.acceptWindow, 120);
+        assertEq(state.config.playerUnlockBps, 0);
         uint256 floor = deployed.launcherFactory.limits().minRaiseFloor;
         assertGe(state.config.minRaise * 100, floor * 105);
         assertEq(state.config.minRaise % 0.01 ether, 0);
         assertEq(state.raised, 0.2 ether);
 
         uint256 remaining = state.config.minRaise - state.raised;
-        uint256 perWallet = remaining / 4;
-        _amounts(perWallet, perWallet, perWallet, remaining - 3 * perWallet);
+        uint256 perWallet = remaining / 3;
+        _amounts(1 wei, perWallet, perWallet, remaining - 2 * perWallet - 1);
         vm.setEnv("GAME_MODE", "refund");
         vm.expectRevert(
             abi.encodeWithSelector(
@@ -153,6 +155,14 @@ contract ScriptsForkTest is Test {
         assertGt(game.pool().code.length, 0);
 
         ITugVault vault = ITugVault(game.vault());
+        vm.warp(game.deadline() + 1);
+        assertEq(game.getPlayer(participants[0]).claimable, 0);
+        assertGt(game.getPlayer(participants[1]).claimable, 0);
+        _phase("DemoGame.claimAndStake during vesting", DemoGame.claimAndStake.selector);
+        assertEq(vault.stakeOf(participants[0]), 0);
+        assertGt(vault.stakeOf(participants[1]), 0);
+
+        vm.warp(game.getPlayer(participants[0]).vestEnd);
         _phase("DemoGame.claimAndStake", DemoGame.claimAndStake.selector);
         for (uint256 i; i < participants.length; ++i) {
             assertGt(vault.stakeOf(participants[i]), 0);
@@ -167,14 +177,17 @@ contract ScriptsForkTest is Test {
         assertGt(vault.pendingCaptain(participants[4]), 0);
         assertGt(vault.pendingCaptain(participants[5]), 0);
         vm.warp(vm.getBlockTimestamp() + 1 days);
-        uint256[6] memory previous;
+        uint256[6] memory expectedBalances;
         for (uint256 i; i < participants.length; ++i) {
-            previous[i] = participants[i].balance;
-            assertGt(vault.pendingRewards(participants[i]), 0);
+            address participant = participants[i];
+            uint256 rewards = vault.pendingRewards(participant);
+            if (i >= 4) rewards += vault.pendingCaptain(participant);
+            if (i != 0) assertGt(rewards, 0);
+            expectedBalances[i] = participant.balance + rewards;
         }
         _phase("DemoGame.claimRewards", DemoGame.claimRewards.selector);
         for (uint256 i; i < participants.length; ++i) {
-            assertGt(participants[i].balance, previous[i]);
+            assertEq(participants[i].balance, expectedBalances[i]);
             assertEq(vault.pendingRewards(participants[i]), 0);
         }
         assertGt(vault.getCaptain(participants[4]).claimed, 0);
@@ -271,6 +284,8 @@ contract ScriptsForkTest is Test {
         vm.setEnv("MIN_RAISE", "");
         vm.setEnv("WALLET_CAP", vm.toString(uint256(3 ether)));
         vm.setEnv("CAPTAIN_MIN_DEPOSIT", vm.toString(captainDeposit));
+        vm.setEnv("PLAYER_UNLOCK_BPS", "2000");
+        vm.setEnv("PLAYER_VEST_DURATION", vm.toString(uint256(7 days)));
         vm.setEnv("SALT", "");
         vm.setEnv("SALT_SEED", vm.toString(keccak256(abi.encode(name, address(deployed.launcherFactory)))));
     }

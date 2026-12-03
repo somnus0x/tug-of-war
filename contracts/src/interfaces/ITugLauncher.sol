@@ -167,7 +167,7 @@ interface ITugLauncher is ITriggerReceiver {
     ///      Reverts before refunds open, for a launched game, or if the BNB transfer fails or is empty.
     function refund() external;
 
-    /// @notice Claim the caller's base and bonus allocation in token wei.
+    /// @notice Claim the caller's unlocked base and bonus tokens.
     /// @dev Reverts before launch, if nothing is claimable, or if the token transfer fails.
     function claim() external;
 
@@ -224,6 +224,12 @@ interface ITugLauncher is ITriggerReceiver {
 
     /// @notice Captain token vesting duration in seconds.
     function captainVestDuration() external view returns (uint64);
+
+    /// @notice Share of the player's allocation unlocked at launch, in basis points.
+    function playerUnlockBps() external view returns (uint16);
+
+    /// @notice Player vesting duration in seconds after launch.
+    function playerVestDuration() external view returns (uint64);
 
     /// @notice Check whether a wallet can make a captain deposit of the proposed size.
     /// @param captain Prospective depositor.

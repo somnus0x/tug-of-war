@@ -76,6 +76,34 @@ contract TugLauncherForkTest is TugBase {
         _assertConfigRevert(config, ITugLauncherFactory.MaxBonusShareOutOfRange.selector);
     }
 
+    function test_PlayerVestingBoundsAndZeroInitialUnlock() public {
+        _setFactories(10_000, true, 10_000, true);
+        TugConfig memory config = _config();
+        Limits memory ranges = factory.limits();
+        assertEq(ranges.playerUnlockBps.max, 3_000);
+        assertEq(ranges.playerVestDuration.min, 1 days);
+        assertEq(ranges.playerVestDuration.max, 30 days);
+        assertEq(factory.launcherDataSchema().fields.length, 18);
+
+        config.playerUnlockBps = 3_001;
+        _assertConfigRevert(config, ITugLauncherFactory.PlayerUnlockOutOfRange.selector);
+        config.playerUnlockBps = 0;
+        config.playerVestDuration = 1 days - 1;
+        _assertConfigRevert(config, ITugLauncherFactory.PlayerVestDurationOutOfRange.selector);
+        config.playerVestDuration = 30 days + 1;
+        _assertConfigRevert(config, ITugLauncherFactory.PlayerVestDurationOutOfRange.selector);
+
+        config.playerVestDuration = 30 days;
+        TugLauncher launcher = _create(config);
+        _start(launcher);
+        _contribute(launcher, alice, Team.BLUE, config.minRaise);
+        vm.warp(launcher.deadline());
+        launcher.launch();
+        assertEq(launcher.getPlayer(alice).claimable, 0);
+        vm.warp(launcher.deadline() + 1);
+        assertGt(launcher.getPlayer(alice).claimable, 0);
+    }
+
     function test_CreationRegistersGameAndLocksSalt() public {
         _setFactories(10_000, true, 10_000, true);
         TugConfig memory config = _config();
@@ -83,6 +111,8 @@ contract TugLauncherForkTest is TugBase {
         config.captainAllocBps = 300;
         config.maxBonusShareBps = 6_500;
         config.captainVestDuration = 12 days;
+        config.playerUnlockBps = 3_000;
+        config.playerVestDuration = 19 days;
         vm.expectCall(address(portal), saltFee, abi.encodeCall(IPortal.lockSalt, (config.salt, LAUNCH_KIND)), 1);
         TugLauncher launcher = _create(config);
 
@@ -100,6 +130,8 @@ contract TugLauncherForkTest is TugBase {
         assertEq(launcher.captainAllocBps(), config.captainAllocBps);
         assertEq(launcher.maxBonusShareBps(), config.maxBonusShareBps);
         assertEq(launcher.captainVestDuration(), config.captainVestDuration);
+        assertEq(launcher.playerUnlockBps(), config.playerUnlockBps);
+        assertEq(launcher.playerVestDuration(), config.playerVestDuration);
         assertEq(launcher.walletCap(), config.walletCap);
         assertEq(launcher.captainMinDeposit(), config.captainMinDeposit);
         assertEq(launcher.getGame().acceptDeadline, block.timestamp + config.acceptWindow);
@@ -488,10 +520,19 @@ contract TugLauncherForkTest is TugBase {
         assertEq(redPlayer.bonusEntitlement, 39_000 ether);
         uint256 captainTotal = launcher.getCaptain(blue).allocation + launcher.getCaptain(red).allocation;
 
+        uint256 aliceAllocation = alicePlayer.baseEntitlement + alicePlayer.bonusEntitlement;
+        assertEq(alicePlayer.claimable, aliceAllocation / 5);
+        assertEq(alicePlayer.vestEnd, block.timestamp + 7 days);
+        _claimPlayer(launcher, token, alice);
+        vm.warp(alicePlayer.vestEnd - 84 hours);
+        assertEq(launcher.getPlayer(alice).claimable, (aliceAllocation - alicePlayer.claimable) / 2);
+        _claimPlayer(launcher, token, alice);
+        vm.warp(alicePlayer.vestEnd);
         _claimPlayer(launcher, token, blue);
         _claimPlayer(launcher, token, alice);
         _claimPlayer(launcher, token, red);
-        assertApproxEqAbs(token.balanceOf(address(launcher)), captainTotal, 1 ether);
+        assertApproxEqAbs(token.balanceOf(address(launcher)), captainTotal, 6);
+        assertEq(token.balanceOf(alice), aliceAllocation);
     }
 
     function test_CaptainAllocationsVestLinearlyAndNothingVestsAtLaunch() public {
@@ -843,11 +884,12 @@ contract TugLauncherForkTest is TugBase {
 
     function _claimPlayer(TugLauncher launcher, IERC20 token, address player) private {
         uint256 amount = launcher.getPlayer(player).claimable;
+        uint256 beforeBalance = token.balanceOf(player);
         (bool ok, bytes4 reason) = launcher.canClaim(player);
         _assertGate(ok, reason, bytes4(0));
         vm.prank(player);
         launcher.claim();
-        assertEq(token.balanceOf(player), amount);
+        assertEq(token.balanceOf(player) - beforeBalance, amount);
         (ok, reason) = launcher.canClaim(player);
         _assertGate(ok, reason, ITugLauncher.NothingToClaim.selector);
     }

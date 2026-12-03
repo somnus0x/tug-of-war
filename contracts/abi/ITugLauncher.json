@@ -609,6 +609,16 @@
                 "name": "captainShareBps",
                 "type": "uint16",
                 "internalType": "uint16"
+              },
+              {
+                "name": "playerUnlockBps",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "playerVestDuration",
+                "type": "uint64",
+                "internalType": "uint64"
               }
             ]
           },
@@ -825,6 +835,16 @@
             "name": "remainingCap",
             "type": "uint256",
             "internalType": "uint256"
+          },
+          {
+            "name": "vested",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "vestEnd",
+            "type": "uint64",
+            "internalType": "uint64"
           }
         ]
       }
@@ -935,6 +955,16 @@
             "name": "launchGrace",
             "type": "uint64",
             "internalType": "uint64"
+          },
+          {
+            "name": "playerUnlockBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "playerVestDuration",
+            "type": "uint64",
+            "internalType": "uint64"
           }
         ]
       }
@@ -1022,6 +1052,32 @@
         "name": "",
         "type": "uint8",
         "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "playerUnlockBps",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "playerVestDuration",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "stateMutability": "view"
