@@ -10,8 +10,11 @@ type Pair = { blue: bigint; red: bigint };
 type VaultView = { teamStaked: Pair; rewardPer1000NewTokensPerBnb: Pair; captainAccrued: Pair; captainClaimed: Pair; undistributed: bigint };
 type StakerView = { team: number; staked: bigint; pendingRewards: bigint; tokenBalance: bigint; allowance: bigint };
 type CaptainView = { team: number; accrued: bigint; claimed: bigint; claimable: bigint };
+type Maybe = bigint | null;
+type TeamExtras = { playerBlue: Maybe; playerRed: Maybe; carryBlue: Maybe; carryRed: Maybe };
+type TaxTerms = { buy: string; sell: string; vault: string; deflation: string; days: string };
 type Mode = "stake" | "unstake";
-type Busy = null | "approve" | "stake" | "unstake" | "claim" | "captain";
+type Busy = null | "approve" | "stake" | "unstake" | "claim" | "captain" | "sync";
 
 const BLUE = 1;
 const RED = 2;
@@ -31,6 +34,15 @@ const bpsFrom = (text: string, pattern: RegExp) => {
   const value = match ? Number(match[1]) : NaN;
   return Number.isInteger(value) && value >= 0 && value <= 10000 ? value : null;
 };
+const taxFrom = (text: string): TaxTerms | null => {
+  const tax = /Buy and sell tax are (\d+) and (\d+) bps/.exec(text);
+  const split = /vault receives (\d+)% of trading tax and deflation receives (\d+)%/.exec(text);
+  const days = /Trading tax applies for (\d+) days after launch/.exec(text);
+  if (!tax || !split || !days) return null;
+  return { buy: String(Number(tax[1]) / 100), sell: String(Number(tax[2]) / 100), vault: split[1], deflation: split[2], days: days[1] };
+};
+const soft = <T,>(promise: Promise<T>) => promise.then(value => value, () => null);
+const NO_EXTRAS: TeamExtras = { playerBlue: null, playerRed: null, carryBlue: null, carryRed: null };
 
 function Btn({ children, onClick, disabled, tone = "lime", wide }: { children: ReactNode; onClick?: () => void; disabled?: boolean; tone?: "lime" | "blue" | "red" | "ghost"; wide?: boolean }) {
   const bg = tone === "blue" ? C.blue : tone === "red" ? C.red : tone === "ghost" ? "transparent" : C.lime;
@@ -121,6 +133,9 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
 
   const [vault, setVault] = useState<VaultView | null>(null);
   const [rope, setRope] = useState<{ blueBps: number | null; captainBps: number | null }>({ blueBps: null, captainBps: null });
+  const [taxTerms, setTaxTerms] = useState<TaxTerms | null>(null);
+  const [extras, setExtras] = useState<TeamExtras>(NO_EXTRAS);
+  const [playerStake, setPlayerStake] = useState<Maybe>(null);
   const [staker, setStaker] = useState<StakerView | null>(null);
   const [captain, setCaptain] = useState<CaptainView | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -146,14 +161,24 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
       if (taxToken.toLowerCase() !== context.tokenAddress.toLowerCase()) { setVault(null); setLoadError(t("errors.binding")); return; }
       setVault(view);
       setRope({ blueBps: bpsFrom(text, /Blue's fixed rope share is (\d+) bps/), captainBps: bpsFrom(text, /captains receive (\d+) bps/) });
+      setTaxTerms(taxFrom(text));
+      const [playerBlue, playerRed, carryBlue, carryRed] = await Promise.all([
+        soft(sdk.readContract<bigint>({ contract: "vault", address: context.vaultAddress, abi: vaultAbi, functionName: "playerTeamStake", args: [BLUE] })),
+        soft(sdk.readContract<bigint>({ contract: "vault", address: context.vaultAddress, abi: vaultAbi, functionName: "playerTeamStake", args: [RED] })),
+        soft(sdk.readContract<bigint>({ contract: "vault", address: context.vaultAddress, abi: vaultAbi, functionName: "teamCarry", args: [BLUE] })),
+        soft(sdk.readContract<bigint>({ contract: "vault", address: context.vaultAddress, abi: vaultAbi, functionName: "teamCarry", args: [RED] })),
+      ]);
+      if (rev !== revision.current) return;
+      setExtras({ playerBlue, playerRed, carryBlue, carryRed });
       if (user && !wallet.isWrongNetwork) {
-        const [s, c] = await Promise.all([
+        const [s, c, p] = await Promise.all([
           sdk.readContract<StakerView>({ contract: "vault", address: context.vaultAddress, abi: vaultAbi, functionName: "getStaker", args: [user] }),
           sdk.readContract<CaptainView>({ contract: "vault", address: context.vaultAddress, abi: vaultAbi, functionName: "getCaptain", args: [user] }),
+          soft(sdk.readContract<bigint>({ contract: "vault", address: context.vaultAddress, abi: vaultAbi, functionName: "playerStakeOf", args: [user] })),
         ]);
         if (rev !== revision.current) return;
-        setStaker(s); setCaptain(c);
-      } else { setStaker(null); setCaptain(null); }
+        setStaker(s); setCaptain(c); setPlayerStake(p);
+      } else { setStaker(null); setCaptain(null); setPlayerStake(null); }
       setLoadError(null);
     } catch {
       if (rev === revision.current) setLoadError(t("errors.read"));
@@ -205,13 +230,24 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
     const sim = await sdk.simulateContract({ contract: "vault", address: context.vaultAddress, abi: vaultAbi, functionName: "claimRewards", args: [] });
     return sdk.writeContract(sim.request);
   }, t("messages.claimed"));
+  const sync = () => run("sync", async () => {
+    const sim = await sdk.simulateContract({ contract: "vault", address: context.vaultAddress, abi: vaultAbi, functionName: "sync", args: [] });
+    return sdk.writeContract(sim.request);
+  }, t("messages.synced"));
   const claimCaptain = () => run("captain", async () => {
     const sim = await sdk.simulateContract({ contract: "vault", address: context.vaultAddress, abi: vaultAbi, functionName: "claimCaptain", args: [] });
     return sdk.writeContract(sim.request);
   }, t("messages.claimed"));
 
-  const totalStaked = vault ? vault.teamStaked.blue + vault.teamStaked.red : 0n;
-  const stakeBlueBps = vault && totalStaked > 0n ? Number((vault.teamStaked.blue * 10000n) / totalStaked) : 5000;
+  const playerKnown = extras.playerBlue !== null && extras.playerRed !== null;
+  const sideBlue = vault ? vault.teamStaked.blue + (extras.playerBlue ?? 0n) : null;
+  const sideRed = vault ? vault.teamStaked.red + (extras.playerRed ?? 0n) : null;
+  const totalStaked = (sideBlue ?? 0n) + (sideRed ?? 0n);
+  const stakeBlueBps = sideBlue !== null && totalStaked > 0n ? Number((sideBlue * 10000n) / totalStaked) : 5000;
+  const teams = [
+    { id: BLUE, color: C.blue, open: vault?.teamStaked.blue, player: extras.playerBlue, carry: extras.carryBlue, rate: vault?.rewardPer1000NewTokensPerBnb.blue, rateLabel: t("labels.perBnbBlue", undefined, { symbol }) },
+    { id: RED, color: C.red, open: vault?.teamStaked.red, player: extras.playerRed, carry: extras.carryRed, rate: vault?.rewardPer1000NewTokensPerBnb.red, rateLabel: t("labels.perBnbRed", undefined, { symbol }) },
+  ];
   const captainsPaid = vault ? vault.captainClaimed.blue + vault.captainClaimed.red : null;
   const teamName = (id: number) => (id === BLUE ? t("team.blue") : id === RED ? t("team.red") : t("team.none"));
   const teamColor = (id: number) => (id === BLUE ? C.blue : id === RED ? C.red : C.soft);
@@ -236,21 +272,30 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
         <strong>{t("sections.pools")}</strong>
         <div style={{ display: "grid", gap: 6 }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 13, fontWeight: 700 }}>
-            <span style={{ color: C.blue }}>{t("team.blue")} {amt(vault?.teamStaked.blue, 0)}</span>
-            <span style={{ color: C.red }}>{amt(vault?.teamStaked.red, 0)} {t("team.red")}</span>
+            <span style={{ color: C.blue }}>{t("team.blue")} {amt(sideBlue, 0)}</span>
+            <span style={{ color: C.red }}>{amt(sideRed, 0)} {t("team.red")}</span>
           </div>
           {totalStaked > 0n ? (
             <TugScene blue={stakeBlueBps / 100} label={t("sections.pools")} crew={[3, 3]} px={4} />
           ) : (
-            <div style={{ height: 20, border: `3px solid ${C.line}`, background: C.ground, display: "grid", placeItems: "center", fontSize: 12, color: C.soft }}>{t("pools.empty")}</div>
+            <div style={{ height: 20, border: `3px solid ${C.line}`, background: C.ground, display: "grid", placeItems: "center", fontSize: 12, color: C.soft }}>
+              {!vault ? "—" : playerKnown ? t("pools.empty") : t("pools.emptyOpen")}
+            </div>
           )}
+          <span style={{ fontSize: 12, color: C.soft, lineHeight: 1.5 }}>{t("hints.pools")}</span>
         </div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 180px), 1fr))", gap: 14 }}>
-          <Stat label={t("labels.perBnbBlue", undefined, { symbol })} value={`${amt(vault?.rewardPer1000NewTokensPerBnb.blue, 5)} BNB`} color={C.blue} />
-          <Stat label={t("labels.perBnbRed", undefined, { symbol })} value={`${amt(vault?.rewardPer1000NewTokensPerBnb.red, 5)} BNB`} color={C.red} />
-          <Stat label={t("labels.captainsPaid")} value={`${amt(captainsPaid, 5)} BNB`} />
-          <Stat label={t("labels.carry")} value={`${amt(vault?.undistributed, 5)} BNB`} />
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 14 }}>
+          {teams.map(side => (
+            <div key={side.id} style={{ display: "grid", gap: 10, border: `3px solid ${side.color}`, padding: 12 }}>
+              <strong style={{ color: side.color }}>{teamName(side.id)}</strong>
+              <Stat label={t("labels.staked")} value={`${amt(side.open, 0)} ${symbol}`} />
+              <Stat label={t("labels.autoStake")} value={`${amt(side.player, 0)} ${symbol}`} />
+              <Stat label={t("labels.carry")} value={`${amt(side.carry, 5)} BNB`} />
+              <Stat label={side.rateLabel} value={`${amt(side.rate, 5)} BNB`} color={side.color} />
+            </div>
+          ))}
         </div>
+        <Stat label={t("labels.captainsPaid")} value={`${amt(captainsPaid, 5)} BNB`} />
         <span style={{ fontSize: 12, color: C.soft, lineHeight: 1.5 }}>{t("hints.perBnb", undefined, { symbol, captains: rope.captainBps !== null ? (rope.captainBps / 100).toFixed(0) : "—" })}</span>
         {loadError ? <p role="alert" style={{ margin: 0, color: C.red, fontSize: 13 }}>{loadError}</p> : null}
       </section>
@@ -261,10 +306,13 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 150px), 1fr))", gap: 14 }}>
             <Stat label={t("labels.team")} value={teamName(staker.team)} color={teamColor(staker.team)} />
             <Stat label={t("labels.staked")} value={`${amt(staker.staked)} ${symbol}`} />
+            {playerStake !== null ? <Stat label={t("labels.autoStake")} value={`${amt(playerStake)} ${symbol}`} /> : null}
             <Stat label={t("labels.wallet")} value={`${amt(staker.tokenBalance)} ${symbol}`} />
             <Stat label={t("labels.rewards")} value={`${amt(staker.pendingRewards, 6)} BNB`} color={C.lime} />
           </div>
         ) : null}
+        {staker ? <span style={{ fontSize: 12, color: C.soft, lineHeight: 1.5 }}>{t("hints.rewards")}</span> : null}
+        {staker && playerStake !== null && playerStake > 0n ? <span style={{ fontSize: 12, color: C.soft, lineHeight: 1.5 }}>{t("hints.autoStake")}</span> : null}
         {blocked ? <span style={{ color: C.soft, fontSize: 13 }}>{blocked}</span> : null}
         {!user || !wallet.isConnected ? <Btn onClick={() => wallet.connect()}>{t("actions.connect")}</Btn>
           : wallet.isWrongNetwork ? <Btn onClick={() => void wallet.switchChain()} disabled={wallet.isSwitchingChain}>{t("actions.switch")}</Btn> : null}
@@ -274,6 +322,8 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
             <Btn wide disabled={busy !== null || staker.pendingRewards === 0n} onClick={() => void claim()}>
               {busy === "claim" ? t("actions.confirming") : t("actions.claim", undefined, { v: amt(staker.pendingRewards, 6) })}
             </Btn>
+            <Btn wide tone="ghost" disabled={busy !== null} onClick={() => void sync()}>{busy === "sync" ? t("actions.confirming") : t("actions.sync")}</Btn>
+            <span style={{ fontSize: 12, color: C.soft, lineHeight: 1.5 }}>{t("hints.sync")}</span>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, borderTop: `3px solid ${C.line}`, paddingTop: 14 }}>
               <Btn tone={mode === "stake" ? "lime" : "ghost"} onClick={() => { setMode("stake"); setNote(null); }} wide>{t("actions.tabStake")}</Btn>
@@ -326,6 +376,7 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
             <Stat label={t("labels.captainClaimed")} value={`${amt(captain.claimed, 6)} BNB`} />
             <Stat label={t("labels.captainClaimable")} value={`${amt(captain.claimable, 6)} BNB`} color={C.lime} />
           </div>
+          <span style={{ fontSize: 12, color: C.soft, lineHeight: 1.5 }}>{t("hints.captain")}</span>
           <Btn wide disabled={busy !== null || captain.claimable === 0n} onClick={() => void claimCaptain()}>
             {busy === "captain" ? t("actions.confirming") : t("actions.claimCaptain")}
           </Btn>
@@ -335,9 +386,11 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
       <details style={{ ...box, fontSize: 13 }}>
         <summary style={{ cursor: "pointer", fontWeight: 700 }}>{t("rules.title")}</summary>
         <ul style={{ margin: "12px 0 0", paddingLeft: 18, display: "grid", gap: 6, color: C.soft, lineHeight: 1.5 }}>
-          <li>{t("rules.tax")}</li>
+          <li>{taxTerms ? t("rules.tax", undefined, { ...taxTerms }) : t("rules.taxNoNumbers")}</li>
           <li>{t("rules.end")}</li>
-          <li>{t("rules.split", undefined, { captains: rope.captainBps !== null ? (rope.captainBps / 100).toFixed(0) : "20" })}</li>
+          <li>{rope.captainBps !== null ? t("rules.split", undefined, { captains: (rope.captainBps / 100).toFixed(0) }) : t("rules.splitNoNumber")}</li>
+          <li>{t("rules.order")}</li>
+          <li>{t("rules.release")}</li>
           <li>{t("rules.empty")}</li>
           <li>{t("rules.unstake")}</li>
           <li>{t("rules.upgrade")}</li>

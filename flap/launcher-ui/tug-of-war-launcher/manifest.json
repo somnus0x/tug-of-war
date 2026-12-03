@@ -36,16 +36,8 @@
       "functionName": "finalBlueShareBps",
       "returns": "uint256"
     },
-    "launched": {
-      "functionName": "launched",
-      "returns": "bool"
-    },
     "token": {
       "functionName": "token",
-      "returns": "address"
-    },
-    "vault": {
-      "functionName": "vault",
       "returns": "address"
     },
     "captainBlue": {
@@ -56,18 +48,33 @@
       "functionName": "captainRed",
       "returns": "address"
     },
+    "captainTriggerFee": {
+      "functionName": "captainTriggerFee",
+      "returns": "uint256"
+    },
+    "captainDepositCap": {
+      "functionName": "captainDepositCap",
+      "returns": "uint256"
+    },
+    "playerUnlockBps": {
+      "functionName": "playerUnlockBps",
+      "returns": "uint256"
+    },
+    "playerVestDuration": {
+      "functionName": "playerVestDuration",
+      "returns": "uint256"
+    },
+    "nextOvertimeExtension": {
+      "functionName": "nextOvertimeExtension",
+      "returns": "uint256"
+    },
     "contribution": {
       "functionName": "contribution",
       "returns": "uint256",
       "account": true
     },
-    "teamOf": {
-      "functionName": "teamOf",
-      "returns": "uint256",
-      "account": true
-    },
-    "pullOf": {
-      "functionName": "pullOf",
+    "triggerFeeRefundable": {
+      "functionName": "triggerFeeRefundable",
       "returns": "uint256",
       "account": true
     }
@@ -79,6 +86,7 @@
       "cancel": "nonpayable",
       "launch": "nonpayable",
       "refund": "nonpayable",
+      "withdrawTriggerBudget": "nonpayable",
       "claim": "nonpayable",
       "claimCaptain": "nonpayable"
     }
