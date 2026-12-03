@@ -252,6 +252,7 @@ contract DemoGame is TugScript {
 
         uint256 beforeDispatch = address(vault).balance;
         _send(trade.trader, address(processor), abi.encodeCall(ITugTaxProcessor.dispatch, ()), 0);
+        _send(trade.trader, address(vault), abi.encodeCall(ITugVault.sync, ()), 0);
         console2.log("Simulated native BNB delivered to the vault (wei)", address(vault).balance - beforeDispatch);
     }
 

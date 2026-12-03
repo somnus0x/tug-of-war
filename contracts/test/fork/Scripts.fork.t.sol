@@ -134,13 +134,15 @@ contract ScriptsForkTest is Test {
         _phase("DemoGame.tradeAndDispatch", DemoGame.tradeAndDispatch.selector);
         emit log_named_uint("Demo vault native balance (wei)", address(vault).balance);
         assertGt(address(vault).balance, 0);
+        assertEq(vault.pendingRewards(participants[0]), 0);
+        assertGt(vault.pendingCaptain(participants[4]), 0);
+        assertGt(vault.pendingCaptain(participants[5]), 0);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         uint256[6] memory previous;
         for (uint256 i; i < participants.length; ++i) {
             previous[i] = participants[i].balance;
             assertGt(vault.pendingRewards(participants[i]), 0);
         }
-        assertGt(vault.pendingCaptain(participants[4]), 0);
-        assertGt(vault.pendingCaptain(participants[5]), 0);
         _phase("DemoGame.claimRewards", DemoGame.claimRewards.selector);
         for (uint256 i; i < participants.length; ++i) {
             assertGt(participants[i].balance, previous[i]);

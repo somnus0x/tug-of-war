@@ -5,11 +5,11 @@ import {CaptainView, StakerView, VaultView} from "./TugTypes.sol";
 
 /// @notice Frontend interface for post-launch staking and BNB tax revenue claims.
 interface ITugVault {
-    /// @notice The vault accounted for new revenue and distributable carry.
+    /// @notice The vault accounted for new revenue and rewards released since the previous sync.
     /// @param revenue Newly received revenue in BNB wei.
     /// @param toCaptains Amount allocated to both captains in BNB wei.
-    /// @param toBlue Amount allocated to Blue stakers in BNB wei after redirection.
-    /// @param toRed Amount allocated to Red stakers in BNB wei after redirection.
+    /// @param toBlue Released rewards allocated to Blue stakers in BNB wei after redirection.
+    /// @param toRed Released rewards allocated to Red stakers in BNB wei after redirection.
     /// @param carried Revenue that remains undistributed in BNB wei.
     event Synced(uint256 revenue, uint256 toCaptains, uint256 toBlue, uint256 toRed, uint256 carried);
 
@@ -71,7 +71,7 @@ interface ITugVault {
     /// @dev Reverts for non-captains, when no captain revenue is claimable, or on transfer failure.
     function claimCaptain() external;
 
-    /// @notice Account for newly received BNB and distribute any eligible carry to the staker pools.
+    /// @notice Account for newly received BNB, start new releases, and distribute released staker rewards.
     function sync() external;
 
     /// @notice Read both teams' stake, reward previews, captain ledgers and undistributed revenue.
