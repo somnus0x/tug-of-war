@@ -21,6 +21,11 @@ interface IPortalVersion {
 }
 
 contract TugLauncherForkTest is TugBase {
+    /// @dev Declared by the Portal. It is not part of the vendored `IPortal`.
+    error LauncherFactoryNotEnabled(address factory);
+
+    /// @dev BSC testnet's Portal creates and launches with both factories disabled. BNB Chain's Portal
+    ///      rejects creation until Flap enables the launcher factory, so the mainnet fork asserts that instead.
     function test_DisabledFactoriesStillCreateAndLaunchWhilePaused() public {
         _setFactories(10_000, false, 10_000, false);
         (bool launcherEnabled,) = portal.launcherFactoryMultiplier(address(factory));
@@ -29,6 +34,14 @@ contract TugLauncherForkTest is TugBase {
         assertFalse(vaultEnabled);
         assertTrue(portal.featureFlags() & 1 != 0);
         emit log_named_string("Portal version", IPortalVersion(address(portal)).version());
+
+        if (block.chainid == 56) {
+            bytes memory data = abi.encode(_config());
+            vm.expectRevert(abi.encodeWithSelector(LauncherFactoryNotEnabled.selector, address(factory)));
+            vm.prank(creator);
+            portal.newLauncher{value: saltFee}(address(factory), data);
+            return;
+        }
 
         TugLauncher launcher = _create(_config());
         assertEq(portal.getLauncher(address(launcher)).launcherFactory, address(factory));

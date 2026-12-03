@@ -17,7 +17,7 @@ import {TugMath} from "src/libraries/TugMath.sol";
 import {TugVault} from "src/vault/TugVault.sol";
 import {TugVaultFactory} from "src/vault/TugVaultFactory.sol";
 
-import {IPancakeV2Router, ITugTaxToken, ITugTaxProcessor, TugTestnet} from "../../script/TugTestnet.sol";
+import {ITugTaxToken, ITugTaxProcessor} from "../../script/TugTestnet.sol";
 import {TugBase} from "./TugBase.sol";
 
 interface IV2PairFactory {
@@ -47,7 +47,6 @@ contract TugForkTest is TugBase {
         bool sellReverted;
     }
 
-    IPancakeV2Router private constant ROUTER = TugTestnet.ROUTER;
     address private constant TRADER = address(0xA6);
     address private constant DISPATCHER = address(0xBEEF);
 

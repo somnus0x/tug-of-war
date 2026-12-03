@@ -12,16 +12,20 @@ import {TugLauncher} from "src/launcher/TugLauncher.sol";
 import {TugLauncherFactory} from "src/launcher/TugLauncherFactory.sol";
 import {TugVaultFactory} from "src/vault/TugVaultFactory.sol";
 
-import {TugTestnet} from "../../script/TugTestnet.sol";
+import {TugMainnet} from "../../script/TugMainnet.sol";
+import {IPancakeV2Router, TugTestnet} from "../../script/TugTestnet.sol";
 
 interface IPortalProxyAdmin {
     function owner() external view returns (address);
 }
 
 abstract contract TugBase is Test {
-    string private constant RPC_VARIABLE = "BSC_TESTNET_RPC_URL";
-    address internal constant PORTAL_PROXY_ADMIN = TugTestnet.PORTAL_PROXY_ADMIN;
-    address internal constant TRIGGER_SERVICE = TugTestnet.TRIGGER_SERVICE;
+    // The suite forks BSC testnet by default. Set TUG_FORK_CHAIN=bsc and BSC_RPC_URL to fork BNB Chain instead.
+    string private constant CHAIN_VARIABLE = "TUG_FORK_CHAIN";
+    address internal PORTAL_PROXY_ADMIN;
+    address internal TOKEN_IMPLEMENTATION;
+    address internal TRIGGER_SERVICE;
+    IPancakeV2Router internal ROUTER;
     uint8 internal constant LAUNCH_KIND = uint8(IPortalTypes.LaunchKind.DIRECT_V2_POOL_TAX);
     uint256 internal constant CAPTAIN_DEPOSIT = 0.1 ether;
 
@@ -38,14 +42,29 @@ abstract contract TugBase is Test {
     address internal constant bob = address(0xA5);
 
     function setUp() public {
-        if (bytes(vm.envOr(RPC_VARIABLE, string(""))).length == 0) {
+        bool mainnet = keccak256(bytes(vm.envOr(CHAIN_VARIABLE, string("bsc_testnet")))) == keccak256("bsc");
+        if (bytes(vm.envOr(mainnet ? "BSC_RPC_URL" : "BSC_TESTNET_RPC_URL", string(""))).length == 0) {
             vm.skip(true);
             return;
         }
 
-        vm.createSelectFork("bsc_testnet");
-        assertEq(block.chainid, TugTestnet.CHAIN_ID);
-        emit log_named_uint("BSC testnet fork block", block.number);
+        if (mainnet) {
+            vm.createSelectFork("bsc");
+            assertEq(block.chainid, TugMainnet.CHAIN_ID);
+            PORTAL_PROXY_ADMIN = TugMainnet.PORTAL_PROXY_ADMIN;
+            TOKEN_IMPLEMENTATION = TugMainnet.TOKEN_IMPLEMENTATION;
+            TRIGGER_SERVICE = TugMainnet.TRIGGER_SERVICE;
+            ROUTER = TugMainnet.ROUTER;
+            emit log_named_uint("BNB Chain fork block", block.number);
+        } else {
+            vm.createSelectFork("bsc_testnet");
+            assertEq(block.chainid, TugTestnet.CHAIN_ID);
+            PORTAL_PROXY_ADMIN = TugTestnet.PORTAL_PROXY_ADMIN;
+            TOKEN_IMPLEMENTATION = TugTestnet.TOKEN_IMPLEMENTATION;
+            TRIGGER_SERVICE = TugTestnet.TRIGGER_SERVICE;
+            ROUTER = TugTestnet.ROUTER;
+            emit log_named_uint("BSC testnet fork block", block.number);
+        }
 
         portal = IPortal(LaunchVaultAddresses.hub());
         admin = IPortalProxyAdmin(PORTAL_PROXY_ADMIN).owner();
@@ -80,7 +99,7 @@ abstract contract TugBase is Test {
             LaunchVaultAddresses.guardian(),
             address(beacon),
             address(vaultFactory),
-            TugTestnet.TOKEN_IMPLEMENTATION,
+            TOKEN_IMPLEMENTATION,
             TRIGGER_SERVICE
         );
         assertEq(address(launcherFactory), predictedFactory);
