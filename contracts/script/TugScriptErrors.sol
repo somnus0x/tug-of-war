@@ -34,8 +34,8 @@ library TugScriptErrors {
         if (reason == ITugLauncher.GameCancelled.selector) return "GameCancelled";
         if (reason == ITugLauncher.GameNotStarted.selector) return "GameNotStarted";
         if (reason == ITugLauncher.OnlyTriggerService.selector) return "OnlyTriggerService";
-        if (reason == ITugLauncher.AutoLaunchAlreadyScheduled.selector) return "AutoLaunchAlreadyScheduled";
         if (reason == ITugLauncher.InsufficientTriggerFee.selector) return "InsufficientTriggerFee";
+        if (reason == ITugLauncher.TriggerFeeUnavailable.selector) return "TriggerFeeUnavailable";
         if (reason == ITugLauncher.BuyInClosed.selector) return "BuyInClosed";
         if (reason == ITugLauncher.BuyInOpen.selector) return "BuyInOpen";
         if (reason == ITugLauncher.BelowMinRaise.selector) return "BelowMinRaise";

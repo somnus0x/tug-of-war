@@ -198,24 +198,6 @@
   },
   {
     "type": "function",
-    "name": "canScheduleAutoLaunch",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "ok",
-        "type": "bool",
-        "internalType": "bool"
-      },
-      {
-        "name": "reason",
-        "type": "bytes4",
-        "internalType": "bytes4"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "cancel",
     "inputs": [],
     "outputs": [],
@@ -314,6 +296,19 @@
         "name": "",
         "type": "uint16",
         "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "captainTriggerFee",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "stateMutability": "view"
@@ -741,9 +736,9 @@
             "internalType": "uint256"
           },
           {
-            "name": "triggerFunder",
-            "type": "address",
-            "internalType": "address"
+            "name": "triggerScheduled",
+            "type": "bool",
+            "internalType": "bool"
           },
           {
             "name": "token",
@@ -927,9 +922,14 @@
             "internalType": "uint64"
           },
           {
-            "name": "maxExtensions",
-            "type": "uint8",
-            "internalType": "uint8"
+            "name": "minOvertimeExtension",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "maxOvertimeDuration",
+            "type": "uint64",
+            "internalType": "uint64"
           },
           {
             "name": "launchGrace",
@@ -996,6 +996,19 @@
         "name": "",
         "type": "uint256",
         "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "nextOvertimeExtension",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "stateMutability": "view"
@@ -1114,13 +1127,6 @@
   },
   {
     "type": "function",
-    "name": "scheduleAutoLaunch",
-    "inputs": [],
-    "outputs": [],
-    "stateMutability": "payable"
-  },
-  {
-    "type": "function",
     "name": "teamOf",
     "inputs": [
       {
@@ -1168,6 +1174,44 @@
     "type": "function",
     "name": "triggerBudget",
     "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "triggerFeeOf",
+    "inputs": [
+      {
+        "name": "captain",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "triggerFeeRefundable",
+    "inputs": [
+      {
+        "name": "captain",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
     "outputs": [
       {
         "name": "",
@@ -1516,11 +1560,6 @@
   },
   {
     "type": "error",
-    "name": "AutoLaunchAlreadyScheduled",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "BelowCaptainMinimum",
     "inputs": []
   },
@@ -1642,6 +1681,11 @@
   {
     "type": "error",
     "name": "TriggerBudgetLocked",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "TriggerFeeUnavailable",
     "inputs": []
   },
   {

@@ -105,9 +105,9 @@ struct TugConfig {
 /// @param deadline Current Unix buy-in deadline in seconds, including overtime. Zero before game start.
 ///        Buy-in requires block.timestamp < deadline. Eligible launches and refunds open at
 ///        block.timestamp >= deadline. During buy-in, a contribution extends the deadline if it changes the
-///        leader, counting a tie as Team.NONE, with deadline minus block.timestamp at most overtimeWindow
-///        and extensionsUsed below maxExtensions.
-/// @param extensionsUsed Number of overtime extensions applied.
+///        leader, counting a tie as Team.NONE, within overtimeWindow and at most once per timestamp.
+///        Overtime cannot move the deadline past originalDeadline plus maxOvertimeDuration.
+/// @param extensionsUsed Number of overtime extensions applied, saturated at 255.
 /// @param currentWeightBps Contribution weight at the current time, in basis points.
 /// @param raised Total BNB raised, in wei.
 /// @param raisedByTeam BNB raised by each team, in wei.
@@ -116,7 +116,7 @@ struct TugConfig {
 /// @param ropeBps Blue's current share of total pull, in basis points. Rounds down. Use pullByTeam to decide the leader.
 /// @param autoLaunchRequestId Current Trigger Service request ID. Zero can be a valid ID.
 /// @param triggerBudget Unspent Trigger Service budget in BNB wei.
-/// @param triggerFunder Address eligible to withdraw the unused budget. Zero before scheduling.
+/// @param triggerScheduled Whether the launcher has an active Trigger Service request.
 /// @param token Address of the launched token, or zero before launch.
 /// @param pool Address of the liquidity pool, or zero before launch.
 /// @param vault Address of the paired vault, or zero before launch.
@@ -141,7 +141,7 @@ struct GameView {
     uint16 ropeBps;
     uint256 autoLaunchRequestId;
     uint256 triggerBudget;
-    address triggerFunder;
+    bool triggerScheduled;
     address token;
     address pool;
     address vault;
@@ -205,8 +205,9 @@ struct CaptainAllocView {
 /// @param startWeightBps Initial contribution weight in basis points.
 /// @param overtimeWindow Inclusive window in seconds before the current deadline in which a change in leader,
 ///        counting a tie as Team.NONE, can extend buy-in.
-/// @param overtimeExtension Seconds added per overtime extension.
-/// @param maxExtensions Maximum number of overtime extensions.
+/// @param overtimeExtension Seconds added by the first overtime extension.
+/// @param minOvertimeExtension Smallest overtime extension, in seconds.
+/// @param maxOvertimeDuration Maximum total seconds that overtime can add.
 /// @param launchGrace Number of seconds after the final deadline before an unlaunched game opens refunds.
 struct RulesView {
     uint16 buyTaxBps;
@@ -225,7 +226,8 @@ struct RulesView {
     uint16 startWeightBps;
     uint64 overtimeWindow;
     uint64 overtimeExtension;
-    uint8 maxExtensions;
+    uint64 minOvertimeExtension;
+    uint64 maxOvertimeDuration;
     uint64 launchGrace;
 }
 

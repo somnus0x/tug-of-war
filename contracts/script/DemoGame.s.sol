@@ -122,7 +122,7 @@ contract DemoGame is TugScript {
             Participant(_signer(team == Team.BLUE ? BLUE_PLAYER_2_KEY : RED_PLAYER_2_KEY), team);
         _checkContribution(game, trailing, amount);
         _checkRaise(game, state.raised + amount, _refundRehearsal());
-        uint64 expectedDeadline = state.deadline + game.getRules().overtimeExtension;
+        uint64 expectedDeadline = state.deadline + game.nextOvertimeExtension();
         console2.log("Deadline before overtime", state.deadline);
         _contribute(game, trailing, amount);
         uint64 extendedDeadline = game.deadline();
@@ -152,21 +152,29 @@ contract DemoGame is TugScript {
         ITugLauncher game = _game();
         Participant[6] memory players = _participants(game);
         uint256[6] memory refunds;
-        bool hasContributors;
+        bool hasRefund;
         for (uint256 i; i < players.length; ++i) {
             address account = players[i].signer.account;
             if (game.contribution(account) == 0) continue;
             (bool ok, bytes4 reason) = game.canRefund(account);
             TugScriptErrors.check(ok, reason);
-            hasContributors = true;
+            hasRefund = true;
             refunds[i] = game.getPlayer(account).refundable;
         }
-        TugScriptErrors.check(hasContributors, ITugLauncher.NothingToRefund.selector);
         for (uint256 i; i < players.length; ++i) {
             if (refunds[i] == 0) continue;
             _send(players[i].signer, address(game), abi.encodeCall(ITugLauncher.refund, ()), 0);
             console2.log("Simulated refund (wei)", players[i].signer.account, refunds[i]);
         }
+        for (uint256 i = 4; i < players.length; ++i) {
+            Signer memory captain = players[i].signer;
+            uint256 feeRefund = game.triggerFeeRefundable(captain.account);
+            if (feeRefund == 0) continue;
+            hasRefund = true;
+            _send(captain, address(game), abi.encodeCall(ITugLauncher.withdrawTriggerBudget, ()), 0);
+            console2.log("Simulated unused trigger fee refund (wei)", captain.account, feeRefund);
+        }
+        TugScriptErrors.check(hasRefund, ITugLauncher.NothingToRefund.selector);
     }
 
     function claimAndStake() external {

@@ -442,22 +442,24 @@ contract TugForkTest is TugBase {
         assertGt(game.vault().code.length, 0);
     }
 
-    function test_TriggerSkipsUnmetOrUnavailableFloorAndLaunchesWhenCleared() public {
+    function test_TriggerCanRetryAfterUnmetOrUnavailableFloor() public {
         TugLauncher game = _newGame();
         _start(game);
-        uint256 requestId = _schedule(game);
+        uint256 requestId = game.autoLaunchRequestId();
         _contribute(game, alice, Team.BLUE, game.minRaise());
         vm.warp(game.deadline());
 
         bytes memory selector = abi.encodePacked(IPortalFloor.graduationFloorV2ForLauncher.selector);
         IPortalFloor.GraduationFloorResultV2 memory belowFloor;
         vm.mockCall(address(portal), selector, abi.encode(belowFloor));
+        vm.expectRevert(ITugLauncher.BelowCreationFloor.selector);
         vm.prank(TRIGGER_SERVICE);
         game.trigger(requestId);
         assertFalse(game.launched());
 
         vm.clearMockedCalls();
         vm.mockCallRevert(address(portal), selector, "");
+        vm.expectRevert(ITugLauncher.CreationFloorUnavailable.selector);
         vm.prank(TRIGGER_SERVICE);
         game.trigger(requestId);
         assertFalse(game.launched());
@@ -471,7 +473,7 @@ contract TugForkTest is TugBase {
     function test_TriggerSkipsAGameThatMissedItsMinimumRaise() public {
         TugLauncher game = _newGame();
         _start(game);
-        uint256 requestId = _schedule(game);
+        uint256 requestId = game.autoLaunchRequestId();
         vm.warp(game.deadline());
         assertEq(game.phase(), Phase.REFUNDING);
         vm.prank(TRIGGER_SERVICE);
@@ -499,6 +501,32 @@ contract TugForkTest is TugBase {
         assertTrue(game.launched());
     }
 
+    function test_SixRequestsUseCaptainBudgetAndOvertimeStillAllowsManualLaunch() public {
+        TugLauncher game = _newGame();
+        _start(game);
+        _contribute(game, alice, Team.BLUE, 2 ether);
+        _contribute(game, bob, Team.RED, 2 ether);
+        uint256 fee = captainFee / 3;
+
+        for (uint256 i; i < 6; ++i) {
+            uint64 oldDeadline = game.deadline();
+            vm.warp(oldDeadline - 1);
+            bool blueTurn = i % 2 == 0;
+            _contribute(game, blueTurn ? alice : bob, blueTurn ? Team.BLUE : Team.RED, i == 0 ? 1 : 2);
+            assertGt(game.deadline(), oldDeadline);
+            uint256 requestId = game.autoLaunchRequestId();
+            vm.warp(oldDeadline);
+            vm.prank(TRIGGER_SERVICE);
+            game.trigger(requestId);
+            assertEq(game.getGame().triggerScheduled, i < 5);
+            assertEq(game.triggerBudget(), (i < 5 ? 4 - i : 0) * fee);
+        }
+
+        vm.warp(game.deadline());
+        game.launch();
+        assertTrue(game.launched());
+    }
+
     function _launchDefaultGame() private returns (TugLauncher game, TugVault vault) {
         game = _newGame();
         _start(game);
@@ -513,17 +541,10 @@ contract TugForkTest is TugBase {
         game = _newGame();
         _start(game);
         oldDeadline = game.deadline();
-        requestId = _schedule(game);
+        requestId = game.autoLaunchRequestId();
         vm.warp(oldDeadline - 1);
         _contribute(game, alice, Team.BLUE, game.minRaise());
         assertEq(game.deadline(), oldDeadline + 30);
-    }
-
-    function _schedule(TugLauncher game) private returns (uint256 requestId) {
-        uint256 quote = game.autoLaunchQuote();
-        vm.prank(bob);
-        game.scheduleAutoLaunch{value: quote}();
-        return game.autoLaunchRequestId();
     }
 
     function _claimAndStake(TugLauncher game, TugVault vault, address staker, uint8 team, uint256 amount) private {
