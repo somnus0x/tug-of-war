@@ -355,6 +355,24 @@
   },
   {
     "type": "function",
+    "name": "contributeToken",
+    "inputs": [
+      {
+        "name": "team",
+        "type": "uint8",
+        "internalType": "uint8"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "contribution",
     "inputs": [
       {
@@ -402,6 +420,19 @@
     "type": "function",
     "name": "depositCaptain",
     "inputs": [],
+    "outputs": [],
+    "stateMutability": "payable"
+  },
+  {
+    "type": "function",
+    "name": "depositCaptainToken",
+    "inputs": [
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
     "outputs": [],
     "stateMutability": "payable"
   },
@@ -619,6 +650,11 @@
                 "name": "playerVestDuration",
                 "type": "uint64",
                 "internalType": "uint64"
+              },
+              {
+                "name": "quoteToken",
+                "type": "address",
+                "internalType": "address"
               }
             ]
           },
@@ -965,6 +1001,11 @@
             "name": "playerVestDuration",
             "type": "uint64",
             "internalType": "uint64"
+          },
+          {
+            "name": "royaltyBps",
+            "type": "uint16",
+            "internalType": "uint16"
           }
         ]
       }
@@ -1144,6 +1185,19 @@
         "name": "",
         "type": "uint256",
         "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "quoteToken",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
       }
     ],
     "stateMutability": "view"
@@ -1681,6 +1735,11 @@
   },
   {
     "type": "error",
+    "name": "InvalidTriggerPayment",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "LaunchGraceExpired",
     "inputs": []
   },
@@ -1747,6 +1806,11 @@
   {
     "type": "error",
     "name": "WalletCapExceeded",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "WrongQuoteAsset",
     "inputs": []
   },
   {

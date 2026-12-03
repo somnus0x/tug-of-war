@@ -48,7 +48,7 @@ contract TugForkTest is TugBase {
         bool sellReverted;
     }
 
-    address private constant TRADER = address(0xA6);
+    address private constant TRADER = address(0xA8);
     address private constant DISPATCHER = address(0xBEEF);
 
     function test_FullJourneyTradesTaxAndPaysStakersAndCaptains() public {
@@ -67,6 +67,9 @@ contract TugForkTest is TugBase {
         );
 
         uint256 earlyRevenue = _tradeUntilVaultReceivesTax(game);
+        vm.expectRevert(ITugVault.NothingToClaim.selector);
+        vault.recoverNative();
+        assertEq(address(vault).balance, earlyRevenue);
         _claimAndStake(game, vault, alice, Team.BLUE, 1_000 ether);
         vm.warp(vm.getBlockTimestamp() + 1 days);
         _claimAndStake(game, vault, bob, Team.RED, 2_000 ether);
@@ -75,7 +78,16 @@ contract TugForkTest is TugBase {
         vm.warp(vm.getBlockTimestamp() + 1 days);
         emit log_named_uint("Native trading tax delivered to TugVault", earlyRevenue + sharedRevenue);
 
-        _claimTradingTax(game, vault, earlyRevenue, sharedRevenue);
+        uint256 earlyRoyalty = earlyRevenue * 600 / 8_600;
+        uint256 allRoyalty = (earlyRevenue + sharedRevenue) * 600 / 8_600;
+        _claimTradingTax(game, vault, earlyRevenue - earlyRoyalty, sharedRevenue - (allRoyalty - earlyRoyalty));
+        assertEq(vault.royaltyClaimable(), allRoyalty);
+        uint256 beforeRoyalty = royaltyReceiver.balance;
+        vault.claimRoyalty();
+        assertEq(royaltyReceiver.balance - beforeRoyalty, allRoyalty);
+        assertEq(vault.royaltyClaimable(), 0);
+        vm.expectRevert(ITugVault.NothingToClaim.selector);
+        vault.claimRoyalty();
         assertEq(address(vault).balance, 0);
     }
 
@@ -186,7 +198,7 @@ contract TugForkTest is TugBase {
         _claimStaker(vault, bob, 0.24 ether);
         _claimCaptain(vault, blue, 0.14 ether);
         _claimCaptain(vault, red, 0.06 ether);
-        assertEq(address(vault).balance, 0);
+        assertEq(address(vault).balance, vault.royaltyClaimable());
     }
 
     function test_VestingPlayerPoolEarnsBeforeOpenStaking() public {
@@ -197,7 +209,7 @@ contract TugForkTest is TugBase {
         uint256 playerStake = allocation - player.vested;
         assertEq(vault.playerStakeOf(alice), playerStake);
         assertGt(vault.playerTeamStake(Team.BLUE), playerStake);
-        assertEq(vault.getVault().rewardPer1000NewTokensPerBnb.blue, 0);
+        assertEq(vault.getVault().rewardPer1000NewTokensPerQuote.blue, 0);
         vm.expectRevert(TugVault.OnlyLauncher.selector);
         vault.initializePlayerPools(TeamPair(1 ether, 1 ether), player.vestEnd);
 
@@ -208,14 +220,14 @@ contract TugForkTest is TugBase {
         vm.stopPrank();
 
         vm.warp(player.vestEnd - 12 hours);
-        assertEq(vault.getVault().rewardPer1000NewTokensPerBnb.blue, 0.28 ether);
-        assertEq(vault.getVault().rewardPer1000NewTokensPerBnb.red, 0.12 ether);
+        assertApproxEqAbs(vault.getVault().rewardPer1000NewTokensPerQuote.blue, uint256(0.28 ether) * 8_000 / 8_600, 1);
+        assertApproxEqAbs(vault.getVault().rewardPer1000NewTokensPerQuote.red, uint256(0.12 ether) * 8_000 / 8_600, 1);
         vm.startPrank(openStaker);
         token.approve(address(vault), 1_000 ether);
         vault.stake(1_000 ether, Team.BLUE);
         vm.stopPrank();
 
-        assertEq(vault.getVault().rewardPer1000NewTokensPerBnb.blue, 0.14 ether);
+        assertApproxEqAbs(vault.getVault().rewardPer1000NewTokensPerQuote.blue, uint256(0.14 ether) * 8_000 / 8_600, 1);
         _sendRevenue(vault, 1 ether);
         vault.sync();
         assertEq(vault.pendingRewards(alice), 0);
@@ -270,7 +282,7 @@ contract TugForkTest is TugBase {
         _claimStaker(vault, bob, 0.96 ether);
         _claimCaptain(vault, blue, 0.28 ether);
         _claimCaptain(vault, red, 0.12 ether);
-        assertEq(address(vault).balance, 1);
+        assertEq(address(vault).balance - vault.royaltyClaimable(), 1);
     }
 
     function test_OverlappingPayoutsStartAtRecognitionAndAccrueOnlyDuringStake() public {
@@ -303,7 +315,7 @@ contract TugForkTest is TugBase {
         _claimStaker(vault, bob, 0.48 ether);
         _claimCaptain(vault, blue, 0.28 ether);
         _claimCaptain(vault, red, 0.12 ether);
-        assertEq(address(vault).balance, 0);
+        assertEq(address(vault).balance, vault.royaltyClaimable());
     }
 
     function test_ReleaseDuringEmptyIntervalCarriesIntoFreshWindow() public {
@@ -365,7 +377,7 @@ contract TugForkTest is TugBase {
         assertEq(abi.encode(vault.getVault()), abi.encode(beforeClaim));
 
         vm.expectEmit(false, false, false, true, address(vault));
-        emit ITugVault.Synced(1 ether, 0.2 ether, 0, 0, 1.04 ether);
+        emit ITugVault.Synced(1.075 ether, 0.2 ether, 0, 0, 1.04 ether);
         vault.sync();
     }
 
@@ -374,13 +386,13 @@ contract TugForkTest is TugBase {
         _sendRevenue(vault, 2 ether);
         VaultView memory preview = vault.getVault();
         assertEq(preview.undistributed, 1.6 ether);
-        assertEq(preview.rewardPer1000NewTokensPerBnb.blue, 0.56 ether);
-        assertEq(preview.rewardPer1000NewTokensPerBnb.red, 0.24 ether);
+        assertApproxEqAbs(preview.rewardPer1000NewTokensPerQuote.blue, uint256(0.56 ether) * 8_000 / 8_600, 1);
+        assertApproxEqAbs(preview.rewardPer1000NewTokensPerQuote.red, uint256(0.24 ether) * 8_000 / 8_600, 1);
 
         _claimAndStake(game, vault, alice, Team.BLUE, 1_000 ether);
         preview = vault.getVault();
-        assertEq(preview.rewardPer1000NewTokensPerBnb.blue, 0.28 ether);
-        assertEq(preview.rewardPer1000NewTokensPerBnb.red, 0.24 ether);
+        assertApproxEqAbs(preview.rewardPer1000NewTokensPerQuote.blue, uint256(0.28 ether) * 8_000 / 8_600, 1);
+        assertApproxEqAbs(preview.rewardPer1000NewTokensPerQuote.red, uint256(0.24 ether) * 8_000 / 8_600, 1);
         vm.warp(vm.getBlockTimestamp() + 1 days);
         assertEq(vault.getStaker(alice).pendingRewards, 1.12 ether);
         assertEq(vault.pendingRewards(alice), 1.12 ether);
@@ -389,8 +401,8 @@ contract TugForkTest is TugBase {
 
         _claimAndStake(game, vault, bob, Team.RED, 3_000 ether);
         preview = vault.getVault();
-        assertEq(preview.rewardPer1000NewTokensPerBnb.blue, 0.28 ether);
-        assertEq(preview.rewardPer1000NewTokensPerBnb.red, 0.06 ether);
+        assertApproxEqAbs(preview.rewardPer1000NewTokensPerQuote.blue, uint256(0.28 ether) * 8_000 / 8_600, 1);
+        assertApproxEqAbs(preview.rewardPer1000NewTokensPerQuote.red, uint256(0.06 ether) * 8_000 / 8_600, 1);
         _claimStaker(vault, alice, 1.12 ether);
         _claimCaptain(vault, blue, 0.28 ether);
     }
@@ -417,13 +429,13 @@ contract TugForkTest is TugBase {
         assertEq(vault.pendingRewards(alice), 0);
         assertEq(vault.pendingCaptain(blue), 0);
         _claimCaptain(vault, red, 0.06 ether);
-        assertEq(address(vault).balance, 0.24 ether);
+        assertEq(address(vault).balance - vault.royaltyClaimable(), 0.24 ether);
 
         _accrueRevenue(vault, 1 ether);
         _claimStaker(vault, alice, 0.56 ether);
         _claimCaptain(vault, blue, 0.14 ether);
         _claimCaptain(vault, red, 0.06 ether);
-        assertEq(address(vault).balance, 0.48 ether);
+        assertEq(address(vault).balance - vault.royaltyClaimable(), 0.48 ether);
     }
 
     function test_VaultFactoryRefusesLauncherFromAnotherFactory() public {
@@ -449,12 +461,12 @@ contract TugForkTest is TugBase {
 
     function test_VaultFactoryPairingAndUpgradeAreRestricted() public {
         vm.expectRevert(DirectLaunchVaultFactoryBase.ZeroAddress.selector);
-        new TugVaultFactory(address(0));
-        TugVaultFactory fresh = new TugVaultFactory(address(factory));
+        new TugVaultFactory(address(0), royaltyReceiver);
+        TugVaultFactory fresh = new TugVaultFactory(address(factory), royaltyReceiver);
         assertEq(fresh.launcherFactory(), address(factory));
         assertEq(fresh.beacon().owner(), address(fresh));
 
-        address replacement = address(new TugVault(address(fresh)));
+        address replacement = address(new TugVault(address(fresh), royaltyReceiver));
         vm.expectRevert(abi.encodeWithSelector(DirectLaunchVaultFactoryBase.NotGuardian.selector, address(this)));
         fresh.upgradeVaultImplementation(replacement);
         vm.prank(LaunchVaultAddresses.guardian());
@@ -626,9 +638,10 @@ contract TugForkTest is TugBase {
         _claimStaker(vault, bob, earlyRedStaker + redStaker);
     }
 
-    function _sendRevenue(TugVault vault, uint256 amount) private {
+    function _sendRevenue(TugVault vault, uint256 rewards) private {
+        uint256 gross = rewards * 8_600 / 8_000;
         vm.prank(creator);
-        (bool sent,) = address(vault).call{value: amount}("");
+        (bool sent,) = address(vault).call{value: gross}("");
         assertTrue(sent);
     }
 

@@ -62,6 +62,7 @@ contract ScriptsForkTest is Test {
         vm.etch(TugTestnet.TRIGGER_SERVICE, hex"");
 
         address deployer = _fund("DEPLOYER_PRIVATE_KEY", 1, 1 ether);
+        vm.setEnv("TEAM_ROYALTY_RECEIVER", vm.toString(address(0xA6)));
         ForkDeploy deploy = _deployScript();
         deployed = deploy.run();
         assertEq(deployed.launcherFactory.tokenImplementation(), TugMainnet.TOKEN_IMPLEMENTATION);
@@ -80,6 +81,7 @@ contract ScriptsForkTest is Test {
         emit log_named_uint("BSC testnet fork block", block.number);
 
         address deployer = _fund("DEPLOYER_PRIVATE_KEY", 1, 1 ether);
+        vm.setEnv("TEAM_ROYALTY_RECEIVER", vm.toString(address(0xA6)));
         _fund(CREATOR_KEY, 2, 1 ether);
         participants[0] = _fund(BLUE_PLAYER_1_KEY, 3, 3 ether);
         participants[1] = _fund(BLUE_PLAYER_2_KEY, 4, 3 ether);
@@ -321,6 +323,7 @@ contract ScriptsForkTest is Test {
         assertEq(vm.parseJsonAddress(json, ".deployer"), deployer);
         assertEq(vm.parseJsonAddress(json, ".launcherFactory"), address(deployed.launcherFactory));
         assertEq(vm.parseJsonAddress(json, ".vaultFactory"), address(deployed.vaultFactory));
+        assertEq(vm.parseJsonAddress(json, ".royaltyReceiver"), address(0xA6));
         assertEq(vm.parseJsonAddress(json, ".launcherBeacon"), address(deployed.launcherBeacon));
         assertEq(vm.parseJsonAddress(json, ".vaultBeacon"), address(deployed.vaultFactory.beacon()));
         assertEq(vm.parseJsonAddress(json, ".launcherImplementation"), address(deployed.launcherImplementation));

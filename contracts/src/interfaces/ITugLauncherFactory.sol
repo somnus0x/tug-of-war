@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
-import {Limits, TugConfig} from "./TugTypes.sol";
+import {Limits, QuoteLimits, TugConfig} from "./TugTypes.sol";
 
 /// @notice Frontend interface for creating and discovering Tug launchers.
 interface ITugLauncherFactory {
@@ -31,7 +31,7 @@ interface ITugLauncherFactory {
     error MaxBonusShareOutOfRange();
     /// @notice The captain token allocation is outside its basis-point range.
     error CaptainAllocOutOfRange();
-    /// @notice The captain share of vault revenue is outside its basis-point range.
+    /// @notice The captain share of game rewards is outside its basis-point range.
     error CaptainShareOutOfRange();
     /// @notice The wallet contribution cap is zero or above the factory limit.
     error InvalidWalletCap();
@@ -45,13 +45,13 @@ interface ITugLauncherFactory {
     error PlayerUnlockOutOfRange();
     /// @notice The player vesting duration is outside the factory range.
     error PlayerVestDurationOutOfRange();
-    /// @notice The captain minimum deposit exceeds the wallet cap in BNB wei.
+    /// @notice The captain minimum deposit exceeds the wallet cap.
     error CaptainDepositExceedsWalletCap();
-    /// @notice The configured minimum raise is zero BNB wei.
+    /// @notice The configured minimum raise is zero.
     error ZeroMinRaise();
-    /// @notice The native quote is disabled, has a zero price, or a Portal floor or quote read reverted.
+    /// @notice The quote or creation floor is unavailable.
     error CreationFloorUnavailable();
-    /// @notice The configured minimum raise is below the live creation floor in BNB wei.
+    /// @notice The configured minimum raise is below the live creation floor in quote units.
     error MinRaiseBelowCreationFloor();
     /// @notice The Portal supplied decodable configuration bytes that differ from their canonical encoding.
     error NonCanonicalConfig();
@@ -59,6 +59,12 @@ interface ITugLauncherFactory {
     /// @notice Read the accepted ranges and live creation floor in BNB wei.
     /// @return configLimits Factory limits. An unavailable floor is returned as false with zero wei.
     function limits() external view returns (Limits memory configLimits);
+
+    /// @notice Read live funding limits in the quote asset's smallest units.
+    function quoteLimits(address quoteToken) external view returns (QuoteLimits memory);
+
+    /// @notice Check the live Portal floor for the calling launcher.
+    function checkLaunchFloor(address quoteToken, uint256 amount) external view returns (bytes4 reason);
 
     /// @notice Read suggested inputs for the game creation form.
     /// @return config Default values, with creator-supplied fields to be filled before validation.

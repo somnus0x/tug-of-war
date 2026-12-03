@@ -32,15 +32,12 @@ contract FlapSetupTest is Test {
     }
 
     function test_VaultFactoryCreationPoliciesMatchFlapFields() public {
-        TugVaultFactory factory = new TugVaultFactory(address(this));
+        TugVaultFactory factory = new TugVaultFactory(address(this), address(1));
         FactoryPolicy[] memory policies = factory.tokenCreationPolicies();
 
-        assertEq(policies.length, 2);
-        assertEq(policies[0].target, "quoteToken");
+        assertEq(policies.length, 1);
+        assertEq(policies[0].target, "vaultSlotBps");
         assertEq(policies[0].operator, "eq");
-        assertEq(policies[0].value, abi.encode(address(0)));
-        assertEq(policies[1].target, "vaultSlotBps");
-        assertEq(policies[1].operator, "eq");
-        assertEq(policies[1].value, abi.encode(uint256(8_000)));
+        assertEq(policies[0].value, abi.encode(uint256(8_600)));
     }
 }

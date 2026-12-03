@@ -3,14 +3,14 @@ pragma solidity ^0.8.26;
 
 import {CaptainView, StakerView, TeamPair, VaultView} from "./TugTypes.sol";
 
-/// @notice Frontend interface for post-launch staking and BNB tax revenue claims.
+/// @notice Frontend interface for post-launch staking and quote-asset tax revenue claims.
 interface ITugVault {
     /// @notice The vault accounted for new revenue and rewards released since the previous sync.
-    /// @param revenue Newly received revenue in BNB wei.
-    /// @param toCaptains Amount allocated to both captains in BNB wei.
-    /// @param toBlue Released rewards allocated to Blue stakers in BNB wei.
-    /// @param toRed Released rewards allocated to Red stakers in BNB wei.
-    /// @param carried Revenue that remains undistributed in BNB wei.
+    /// @param revenue Newly received revenue in quote units.
+    /// @param toCaptains Amount allocated to both captains in quote units.
+    /// @param toBlue Released rewards allocated to Blue stakers in quote units.
+    /// @param toRed Released rewards allocated to Red stakers in quote units.
+    /// @param carried Revenue that remains undistributed in quote units.
     event Synced(uint256 revenue, uint256 toCaptains, uint256 toBlue, uint256 toRed, uint256 carried);
 
     /// @notice A wallet added stake.
@@ -25,17 +25,23 @@ interface ITugVault {
     /// @param amount Amount deducted in token wei.
     event Unstaked(address indexed staker, uint8 indexed team, uint256 amount);
 
-    /// @notice A staker claimed BNB tax rewards.
+    /// @notice A staker claimed quote-asset tax rewards.
     /// @param staker Wallet receiving the rewards.
     /// @param team Staker's Team ID.
-    /// @param amount Rewards paid in BNB wei.
+    /// @param amount Rewards paid in quote units.
     event RewardsClaimed(address indexed staker, uint8 indexed team, uint256 amount);
 
-    /// @notice A captain claimed their BNB tax share.
+    /// @notice A captain claimed their quote-asset tax share.
     /// @param captain Wallet receiving the captain share.
     /// @param team Captain's Team ID.
-    /// @param amount Amount paid in BNB wei.
+    /// @param amount Amount paid in quote units.
     event CaptainClaimed(address indexed captain, uint8 indexed team, uint256 amount);
+
+    /// @notice The fixed project royalty recipient was paid in the game's quote asset.
+    event RoyaltyClaimed(address indexed receiver, uint256 amount);
+
+    /// @notice A vault with an ERC-20 quote forwarded stray BNB to the fixed project recipient.
+    event NativeRecovered(address indexed receiver, uint256 amount);
 
     /// @notice The team argument was neither Team.BLUE nor Team.RED.
     error InvalidTeam();
@@ -45,7 +51,7 @@ interface ITugVault {
     error WrongTeam();
     /// @notice The requested amount exceeds the wallet's credited stake in token wei.
     error InsufficientStake();
-    /// @notice There is no BNB to pay for the requested claim.
+    /// @notice There are no proceeds to pay for the requested claim.
     error NothingToClaim();
     /// @notice The caller is not one of the launcher's captains.
     error NotCaptain();
@@ -63,15 +69,25 @@ interface ITugVault {
     /// @param amount Amount to deduct in token wei.
     function unstake(uint256 amount) external;
 
-    /// @notice Pay the caller's staker rewards in BNB wei after syncing revenue.
-    /// @dev Reverts if no rewards are claimable or the BNB transfer fails.
+    /// @notice Pay the caller's staker rewards in quote units after syncing revenue.
+    /// @dev Reverts if no rewards are claimable or the quote transfer fails.
     function claimRewards() external;
 
-    /// @notice Pay the caller's captain share of trading tax in BNB wei.
+    /// @notice Pay the caller's captain share of trading tax in quote units.
     /// @dev Reverts for non-captains, when no captain revenue is claimable, or on transfer failure.
     function claimCaptain() external;
 
-    /// @notice Account for newly received BNB, start new releases, and distribute released staker rewards.
+    /// @notice Sync and pay accumulated royalties to the fixed project recipient.
+    function claimRoyalty() external;
+
+    /// @notice Forward stray BNB to royaltyReceiver() for games with an ERC-20 quote.
+    function recoverNative() external;
+
+    function royaltyReceiver() external view returns (address);
+    function royaltyClaimable() external view returns (uint256);
+    function quoteToken() external view returns (address);
+
+    /// @notice Account for newly received quote assets, start new releases, and distribute released staker rewards.
     function sync() external;
 
     /// @notice Seed automatic player stakes backed by the launcher's vesting reserve.
@@ -87,7 +103,7 @@ interface ITugVault {
     /// @return stakerView Current staker snapshot.
     function getStaker(address staker) external view returns (StakerView memory stakerView);
 
-    /// @notice Read a captain's BNB revenue ledger and amount claimable after a sync.
+    /// @notice Read a captain's quote-asset revenue ledger and amount claimable after a sync.
     /// @param captain Wallet to inspect.
     /// @return captainView Current vault captain snapshot.
     function getCaptain(address captain) external view returns (CaptainView memory captainView);
@@ -105,12 +121,12 @@ interface ITugVault {
     function playerTeamStake(uint8 team) external view returns (uint256);
     /// @notice Read a player's unvested stake, in token wei.
     function playerStakeOf(address player) external view returns (uint256);
-    /// @notice Read carried BNB rewards for one team after the next sync.
+    /// @notice Read carried rewards for one team after the next sync.
     function teamCarry(uint8 team) external view returns (uint256);
-    /// @notice Read BNB wei claimable by the staker using the same revenue snapshot as claimRewards.
+    /// @notice Read quote units claimable by the staker using the same revenue snapshot as claimRewards.
     /// @param staker Wallet to inspect.
     function pendingRewards(address staker) external view returns (uint256);
-    /// @notice Read BNB wei claimable by a captain using the same revenue snapshot as claimCaptain.
+    /// @notice Read quote units claimable by a captain using the same revenue snapshot as claimCaptain.
     /// @param captain Wallet to inspect.
     function pendingCaptain(address captain) external view returns (uint256);
     /// @notice Read the paired launcher address.

@@ -11,7 +11,7 @@ import {Phase, Team} from "src/interfaces/TugTypes.sol";
 
 contract InterfacesTest is Test {
     string private constant CONFIG_TUPLE =
-        "(string,string,string,bytes32,uint64,uint256,uint256,address,address,address,uint16,uint256,uint64,uint16,uint64,uint16,uint16,uint64)";
+        "(string,string,string,bytes32,uint64,uint256,uint256,address,address,address,uint16,uint256,uint64,uint16,uint64,uint16,uint16,uint64,address)";
 
     function test_TeamAndPhaseIds() public pure {
         assertEq(Team.NONE, 0);
