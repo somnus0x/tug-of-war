@@ -165,7 +165,7 @@ function useTugFrame(live: boolean) {
 function TugScene({ blue, label, live, crew, px }: { blue: number; label: string; live: boolean; crew: readonly [number, number]; px: number }) {
   const frame = useTugFrame(live);
   const step = 9 * px;
-  const reach = Math.max(crew[0], crew[1]) * step + 2 * px;
+  const reach = (Math.max(crew[0], crew[1]) - 1) * step + 13 * px;
   const shift = frame === null ? 0 : (frame === 1 ? 2 : -2) - ((blue - 50) / 50) * 3;
   return (
     <div role="meter" aria-valuenow={blue} aria-valuemin={0} aria-valuemax={100} aria-label={label}

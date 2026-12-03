@@ -180,37 +180,30 @@ const cells = (side: Side, pull: boolean): Cell[] =>
   });
 const SPRITES = { bluePull: cells("blue", true), blueHold: cells("blue", false), redPull: cells("red", true), redHold: cells("red", false) };
 
-function Tugger({ side, pull, px, left }: { side: Side; pull: boolean; px: number; left: number }) {
-  const sprite = side === "blue" ? (pull ? SPRITES.bluePull : SPRITES.blueHold) : pull ? SPRITES.redPull : SPRITES.redHold;
+function Tugger({ side, moving, lead, px, left }: { side: Side; moving: boolean; lead: boolean; px: number; left: number }) {
+  const hold = side === "blue" ? SPRITES.blueHold : SPRITES.redHold;
+  const pull = side === "blue" ? SPRITES.bluePull : SPRITES.redPull;
+  const draw = (sprite: Cell[]) => sprite.map(c => <rect key={`${c.x}-${c.y}`} x={c.x} y={c.y} width={c.w} height={1} fill={c.fill} />);
   return (
     <svg viewBox="0 0 12 14" width={12 * px} height={14 * px} shapeRendering="crispEdges" aria-hidden="true"
       style={{ position: "absolute", left, bottom: 0, transform: side === "red" ? "scaleX(-1)" : undefined }}>
-      {sprite.map(c => <rect key={`${c.x}-${c.y}`} x={c.x} y={c.y} width={c.w} height={1} fill={c.fill} />)}
+      {moving ? (
+        <>
+          <g>{draw(hold)}<animate attributeName="visibility" values={lead ? "hidden;visible" : "visible;hidden"} dur="0.9s" calcMode="discrete" repeatCount="indefinite" /></g>
+          <g>{draw(pull)}<animate attributeName="visibility" values={lead ? "visible;hidden" : "hidden;visible"} dur="0.9s" calcMode="discrete" repeatCount="indefinite" /></g>
+        </>
+      ) : draw(hold)}
     </svg>
   );
 }
 
-function useFrames(on: boolean, ms: number) {
-  const [n, setN] = useState<number | null>(null);
-  useEffect(() => {
-    if (!on || typeof requestAnimationFrame !== "function") { setN(null); return; }
-    let id = requestAnimationFrame(function loop(t: number) { setN(Math.floor(t / ms)); id = requestAnimationFrame(loop); });
-    return () => cancelAnimationFrame(id);
-  }, [on, ms]);
-  return on ? n : null;
-}
-
-function useTugFrame(live: boolean) {
-  const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const n = useFrames(live && !still, 450);
-  return n === null ? null : n % 2;
-}
-
 function TugScene({ blue, label, live, crew, px }: { blue: number; label: string; live: boolean; crew: readonly [number, number]; px: number }) {
-  const frame = useTugFrame(live);
+  const [still, setStill] = useState(false);
+  useEffect(() => { if (typeof matchMedia === "function") setStill(matchMedia("(prefers-reduced-motion: reduce)").matches); }, []);
+  const moving = live && !still;
   const step = 9 * px;
-  const reach = Math.max(crew[0], crew[1]) * step + 2 * px;
-  const shift = frame === null ? 0 : (frame === 1 ? 2 : -2) - ((blue - 50) / 50) * 3;
+  const reach = (Math.max(crew[0], crew[1]) - 1) * step + 13 * px;
+  const shift = moving ? -((blue - 50) / 50) * 3 : 0;
   return (
     <div role="meter" aria-valuenow={blue} aria-valuemin={0} aria-valuemax={100} aria-label={label}
       style={{ position: "relative", boxSizing: "content-box", height: 17 * px, border: `3px solid ${C.cream}`, background: C.ground, overflow: "hidden" }}>
@@ -219,8 +212,8 @@ function TugScene({ blue, label, live, crew, px }: { blue: number; label: string
         transform: `translateX(${shift}px)`, transition: "left 600ms ease, transform 200ms ease" }}>
         <div style={{ position: "absolute", left: -2000, width: 4000, insetBlockStart: 6 * px, height: Math.max(2, Math.round(px * 0.75)), background: C.gold, boxShadow: `0 ${Math.max(1, Math.round(px / 3))}px 0 #c99412` }} />
         <div style={{ position: "absolute", left: -px, insetBlockStart: 3 * px, width: 2 * px, height: 6 * px, background: C.lime }} />
-        {Array.from({ length: crew[0] }, (_, i) => <Tugger key={`b${i}`} side="blue" pull={frame === 1} px={px} left={-12 * px - i * step} />)}
-        {Array.from({ length: crew[1] }, (_, i) => <Tugger key={`r${i}`} side="red" pull={frame === 0} px={px} left={i * step} />)}
+        {Array.from({ length: crew[0] }, (_, i) => <Tugger key={`b${i}`} side="blue" moving={moving} lead px={px} left={-12 * px - i * step} />)}
+        {Array.from({ length: crew[1] }, (_, i) => <Tugger key={`r${i}`} side="red" moving={moving} lead={false} px={px} left={i * step} />)}
       </div>
     </div>
   );
@@ -459,7 +452,6 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
   const lock = useRef(false);
 
   const phase = s?.phase ?? null;
-  const ticking = useFrames(phase === PHASE.buyIn, 1000) !== null;
   const raised = units(s?.raised), minRaise = units(s?.minRaise), deadline = units(s?.deadline);
   const launched = s?.launched === true || phase === PHASE.launched;
   const ropeRaw = units(launched ? s?.finalBlueShareBps : s?.ropeBps);
@@ -473,12 +465,10 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
   const waiting = recovering(receipt);
   const captainTeam = same(account, s?.captainBlue) ? "1" : same(account, s?.captainRed) ? "2" : null;
   const depositWei = parseBnb(amount);
-  // Time left as of this render. Minutes until the first tick, then re-rendered every second during the buy-in.
+  // Time left as of this render. The host refreshes the snapshot, which re-renders this.
   const left = deadline !== null ? Number(deadline) - Math.floor(Date.now() / 1000) : null;
-  const pad = (n: number) => Math.floor(n).toString().padStart(2, "0");
   const clock = phase === PHASE.buyIn && left !== null && left > 0
-    ? m.timeLeft.replace("{t}", ticking ? `${left >= 3600 ? `${pad(left / 3600)}:` : ""}${pad((left % 3600) / 60)}:${pad(left % 60)}`
-      : left >= 3600 ? `${Math.floor(left / 3600)}h ${Math.floor((left % 3600) / 60)}m` : `${Math.max(1, Math.ceil(left / 60))}m`) : null;
+    ? m.timeLeft.replace("{t}", left >= 3600 ? `${Math.floor(left / 3600)}h ${Math.floor((left % 3600) / 60)}m` : `${Math.max(1, Math.ceil(left / 60))}m`) : null;
   const phaseName: Record<string, string> = { "0": m.phase0, "1": m.phase1, "2": m.phase2, "3": m.phase3, "4": m.phase4, "5": m.phase5 };
   const appPath = launcherAddress && addressPattern.test(launcherAddress) && ours(identity) ? `/apps/${APP_SLUG}/game/${launcherAddress.toLowerCase()}` : null;
   const progress = raised !== null && minRaise !== null && minRaise > 0n ? Math.min(100, Number((raised * 10000n) / minRaise) / 100) : null;

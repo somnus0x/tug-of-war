@@ -90,7 +90,7 @@ function Tugger({ side, pull, px, left }: { side: Side; pull: boolean; px: numbe
 
 function TugScene({ blue, label, crew, px }: { blue: number; label: string; crew: readonly [number, number]; px: number }) {
   const step = 9 * px;
-  const reach = Math.max(crew[0], crew[1]) * step + 2 * px;
+  const reach = (Math.max(crew[0], crew[1]) - 1) * step + 13 * px;
   return (
     <div role="meter" aria-valuenow={blue} aria-valuemin={0} aria-valuemax={100} aria-label={label}
       style={{ position: "relative", boxSizing: "content-box", height: 17 * px, border: `3px solid ${C.cream}`, background: C.ground, overflow: "hidden" }}>
