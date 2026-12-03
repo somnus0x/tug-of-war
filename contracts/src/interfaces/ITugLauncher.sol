@@ -33,7 +33,7 @@ interface ITugLauncher is ITriggerReceiver {
 
     /// @notice The accept window expired and the game was cancelled.
     /// @param captain Captain who deposited, or zero if neither captain deposited.
-    /// @param refunded BNB wei returned to that captain.
+    /// @param refunded Always zero. The captain withdraws separately through refund(), which emits Refunded.
     event Cancelled(address indexed captain, uint256 refunded);
 
     /// @notice A player added BNB and pull to a team.
@@ -93,6 +93,8 @@ interface ITugLauncher is ITriggerReceiver {
     error CaptainAlreadyIn();
     /// @notice The captain deposit was below the configured minimum in BNB wei.
     error BelowCaptainMinimum();
+    /// @notice The captain payment exceeds the protocol's captain deposit cap.
+    error CaptainDepositCapExceeded();
     /// @notice Both captains must deposit before players can contribute.
     error CaptainsNotIn();
     /// @notice The captain accept window is still open.
@@ -144,9 +146,9 @@ interface ITugLauncher is ITriggerReceiver {
     /// @dev Reverts for a non-captain, repeat deposit, closed or cancelled game, or an amount outside the wallet limits.
     function depositCaptain() external payable;
 
-    /// @notice Cancel at or after the accept deadline if fewer than two captains deposited and return any deposit.
+    /// @notice Cancel at or after the accept deadline if fewer than two captains deposited.
     /// @dev The phase stays AWAITING_CAPTAINS until this call succeeds. CANCELLED and GameCancelled apply after
-    ///      cancellation. Reverts while acceptance is open, when the game cannot cancel, or if the refund fails.
+    ///      cancellation. A captain can withdraw their deposit through refund after cancellation.
     function cancel() external;
 
     /// @notice Add BNB wei and weighted pull to a team before the buy-in deadline.
@@ -160,9 +162,9 @@ interface ITugLauncher is ITriggerReceiver {
     ///      Portal launch errors may also propagate.
     function launch() external;
 
-    /// @notice Recover the caller's BNB contribution when the game enters refunding.
+    /// @notice Recover the caller's BNB contribution after cancellation or when the game enters refunding.
     /// @dev Refunds open at the deadline below minRaise, or at deadline plus launchGrace for any unlaunched game.
-    ///      Reverts before refunds open, for a launched or cancelled game, or if the BNB transfer fails or is empty.
+    ///      Reverts before refunds open, for a launched game, or if the BNB transfer fails or is empty.
     function refund() external;
 
     /// @notice Claim the caller's base and bonus allocation in token wei.
@@ -224,6 +226,9 @@ interface ITugLauncher is ITriggerReceiver {
 
     /// @notice Minimum deposit per captain, in BNB wei.
     function captainMinDeposit() external view returns (uint256);
+
+    /// @notice Maximum captain deposit, in BNB wei.
+    function captainDepositCap() external view returns (uint256);
 
     /// @notice Captain token vesting duration in seconds.
     function captainVestDuration() external view returns (uint64);

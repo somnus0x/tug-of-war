@@ -41,10 +41,10 @@ contract Deploy is TugScript {
 
         Signer memory deployer = _signer("DEPLOYER_PRIVATE_KEY");
         address guardian = LaunchVaultAddresses.guardian();
+        address expectedFactory = vm.computeCreateAddress(deployer.account, uint256(vm.getNonce(deployer.account)) + 3);
         vm.startBroadcast(deployer.key);
-        deployed.vaultFactory = new TugVaultFactory();
+        deployed.vaultFactory = new TugVaultFactory(expectedFactory);
         deployed.launcherImplementation = new TugLauncher();
-        address expectedFactory = vm.computeCreateAddress(deployer.account, uint256(vm.getNonce(deployer.account)) + 1);
         deployed.launcherBeacon = new UpgradeableBeacon(expectedFactory, address(deployed.launcherImplementation));
         deployed.launcherFactory = new TugLauncherFactory(
             hub,
@@ -58,9 +58,6 @@ contract Deploy is TugScript {
 
         address factory = address(deployed.launcherFactory);
         if (factory != expectedFactory) revert LauncherFactoryAddressMismatch(expectedFactory, factory);
-        _send(
-            deployer, address(deployed.vaultFactory), abi.encodeCall(TugVaultFactory.setLauncherFactory, (factory)), 0
-        );
         if (
             deployed.vaultFactory.launcherFactory() != factory
                 || deployed.launcherFactory.pairedVaultFactory() != address(deployed.vaultFactory)

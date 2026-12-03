@@ -6,9 +6,17 @@ import {Test} from "forge-std/Test.sol";
 import {IFlapTriggerService, ITriggerReceiver} from "src/flap/IFlapTriggerService.sol";
 import {FactoryPolicy} from "src/flap/IVaultSchemas.sol";
 import {LaunchVaultAddresses} from "src/flap/LaunchVaultAddresses.sol";
+import {TugLauncherFactory} from "src/launcher/TugLauncherFactory.sol";
 import {TugVaultFactory} from "src/vault/TugVaultFactory.sol";
 
 contract FlapSetupTest is Test {
+    function test_LauncherFactoryRejectsUnsupportedChain() public {
+        vm.chainId(4663);
+        address placeholder = address(this);
+        vm.expectRevert(abi.encodeWithSelector(LaunchVaultAddresses.UnsupportedChain.selector, 4663));
+        new TugLauncherFactory(placeholder, placeholder, placeholder, placeholder, placeholder, placeholder);
+    }
+
     function test_ResolvesBscTestnetAddresses() public {
         vm.chainId(97);
 
@@ -24,7 +32,7 @@ contract FlapSetupTest is Test {
     }
 
     function test_VaultFactoryCreationPoliciesMatchFlapFields() public {
-        TugVaultFactory factory = new TugVaultFactory();
+        TugVaultFactory factory = new TugVaultFactory(address(this));
         FactoryPolicy[] memory policies = factory.tokenCreationPolicies();
 
         assertEq(policies.length, 2);

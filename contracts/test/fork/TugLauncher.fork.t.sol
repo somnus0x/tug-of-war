@@ -20,6 +20,8 @@ interface IPortalVersion {
     function version() external view returns (string memory);
 }
 
+contract NonPayableCaptain {}
+
 contract TugLauncherForkTest is TugBase {
     /// @dev Declared by the Portal. It is not part of the vendored `IPortal`.
     error LauncherFactoryNotEnabled(address factory);
@@ -183,11 +185,15 @@ contract TugLauncherForkTest is TugBase {
         _deposit(launcher, red, CAPTAIN_DEPOSIT);
 
         vm.warp(block.timestamp + 1);
-        _deposit(launcher, blue, 2 * CAPTAIN_DEPOSIT);
+        (ok, reason) = launcher.canDepositCaptain(blue, CAPTAIN_DEPOSIT + 1);
+        _assertGate(ok, reason, ITugLauncher.CaptainDepositCapExceeded.selector);
+        vm.expectRevert(reason);
+        _deposit(launcher, blue, CAPTAIN_DEPOSIT + 1);
+        _deposit(launcher, blue, CAPTAIN_DEPOSIT);
         assertEq(launcher.phase(), Phase.BUY_IN);
         assertEq(launcher.gameStart(), block.timestamp);
         assertEq(launcher.deadline(), block.timestamp + 3 minutes);
-        assertEq(launcher.pullOf(blue), 4 * CAPTAIN_DEPOSIT);
+        assertEq(launcher.pullOf(blue), 2 * CAPTAIN_DEPOSIT);
         assertEq(launcher.getRules().startWeightBps, 20_000);
     }
 
@@ -208,6 +214,45 @@ contract TugLauncherForkTest is TugBase {
         TugLauncher launcher = _newGame();
         _deposit(launcher, red, CAPTAIN_DEPOSIT);
         _assertCancelAfterAcceptDeadline(launcher, red);
+    }
+
+    function test_CancelSucceedsForCaptainThatCannotReceiveBnb() public {
+        _setFactories(10_000, true, 10_000, true);
+        TugConfig memory config = _config();
+        address captain = address(new NonPayableCaptain());
+        config.captainBlue = captain;
+        vm.deal(captain, CAPTAIN_DEPOSIT);
+        TugLauncher launcher = _create(config);
+        _deposit(launcher, captain, CAPTAIN_DEPOSIT);
+
+        vm.warp(launcher.getGame().acceptDeadline);
+        launcher.cancel();
+        assertEq(launcher.phase(), Phase.CANCELLED);
+        assertEq(launcher.getPlayer(captain).refundable, CAPTAIN_DEPOSIT);
+        vm.prank(captain);
+        vm.expectRevert(ITugLauncher.TransferFailed.selector);
+        launcher.refund();
+        assertEq(launcher.getPlayer(captain).refundable, CAPTAIN_DEPOSIT);
+    }
+
+    function test_CreationRejectsBlockedNameOrSymbolAndOutOfRangeCaps() public {
+        _setFactories(10_000, true, 10_000, true);
+        TugConfig memory config = _config();
+        config.name = "USDT";
+        _assertConfigRevert(config, ITugLauncherFactory.BlockedTokenNameOrSymbol.selector);
+
+        config = _config();
+        config.symbol = "USDT";
+        _assertConfigRevert(config, ITugLauncherFactory.BlockedTokenNameOrSymbol.selector);
+
+        config = _config();
+        config.walletCap = 10 ether + 1;
+        _assertConfigRevert(config, ITugLauncherFactory.InvalidWalletCap.selector);
+        config.walletCap = 10 ether;
+        config.captainMinDeposit = 0.1 ether + 1;
+        _assertConfigRevert(config, ITugLauncherFactory.InvalidCaptainMinDeposit.selector);
+        config.captainMinDeposit = 0.01 ether;
+        _create(config);
     }
 
     function test_TeamLockAndWalletCapIncludeCaptainDeposit() public {
@@ -612,6 +657,10 @@ contract TugLauncherForkTest is TugBase {
         launcher.cancel();
         assertEq(launcher.phase(), Phase.CANCELLED);
         if (fundedCaptain != address(0)) {
+            assertEq(fundedCaptain.balance, fundedBalance);
+            assertEq(launcher.getPlayer(fundedCaptain).refundable, CAPTAIN_DEPOSIT);
+            vm.prank(fundedCaptain);
+            launcher.refund();
             assertEq(fundedCaptain.balance, fundedBalance + CAPTAIN_DEPOSIT);
             assertEq(launcher.contribution(fundedCaptain), 0);
         }

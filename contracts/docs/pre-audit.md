@@ -73,7 +73,7 @@ trading tax ──BNB──▶ TugVault ──▶ captains and stakers
 | 2 Awaiting launch | Deadline passed and the minimum raise is met | Anyone launches, if the Portal's live creation floor is met |
 | 3 Refunding | Deadline passed with the minimum missed, or 24 hours passed without a launch | Each contributor refunds their own BNB |
 | 4 Launched | `launch()` succeeded | Players claim tokens. Captains claim vested tokens |
-| 5 Cancelled | `cancel()` succeeded | The one captain who deposited has been refunded. Nothing else |
+| 5 Cancelled | `cancel()` succeeded | A sole captain can withdraw their deposit with `refund()` |
 
 ### Numbers
 
@@ -97,7 +97,7 @@ Our contracts have no owner, no pause, no fee collector and no admin-only withdr
 | Flap Portal | Calls `newLauncher` on the launcher factory, `newVault` on the vault factory and `initializeDistribution` on the launcher. Trusted |
 | Flap Guardian | Upgrades the launcher and vault implementations through `upgradeVaultImplementation` on each factory. Nothing else. Trusted |
 | Flap Trigger Service | Calls `trigger(requestId)` on a launcher that scheduled it. Trusted to be the caller it claims to be, not to be on time |
-| Deployer | Calls `setLauncherFactory` once on the vault factory. No power afterwards |
+| Deployer | Deploys both factories with immutable pairing |
 | Creator | Chooses the config and pays the salt lock fee. No power afterwards |
 | Captains | Deposit in the accept window. Claim vested tokens from the launcher and BNB from the vault |
 | Anyone | Contributes, launches, cancels after the window, refunds their own BNB, claims their own tokens, stakes, syncs the vault |
@@ -106,7 +106,7 @@ Each beacon is owned by its factory, and the factory forwards upgrades only from
 
 ## Where the money is
 
-- BNB from captains and players sits in the launcher until launch, refund or cancel. At launch the launcher sends exactly `raised` to the Portal as pool liquidity.
+- BNB from captains and players sits in the launcher until launch or a refund withdrawal. At launch the launcher sends exactly `raised` to the Portal as pool liquidity.
 - The auto-launch budget is separate BNB from whoever scheduled it. Only that funder can withdraw what is left, once the game has launched or is refunding.
 - 500,000 tokens return to the launcher during launch. Players and captains pull them out with `claim()` and `claimCaptain()`.
 - Tax BNB arrives at the vault through `receive()`. `_sync()` attributes everything above the stored baseline, and every payout lowers the baseline first.
@@ -132,9 +132,9 @@ These are choices, listed so they are not reported as surprises.
 - **Refunds open 24 hours after the deadline even if the minimum was met.** This keeps BNB from being stuck when launch is impossible.
 - **The wallet cap is per address.** It does not stop one person using many wallets.
 - **A tie counts as a lead change** for overtime. Pull weight stays at 1x during overtime.
-- **A captain's deposit is a contribution** at 2x weight. A captain may deposit more than the minimum, up to the wallet cap.
+- **A captain's deposit is a contribution** at 2x weight. The minimum is configurable from 0.01 to 0.10 BNB. Deposits are capped at 0.10 BNB and the game wallet cap, which can be at most 10 BNB.
 - **Blue is rounded down and Red gets the remainder** in every two-way split.
-- **A team with no pull gets nothing.** The other team takes the whole bonus and its captain the whole captain allocation. This needs `captainMinDeposit` of zero and a zero deposit.
+- **New games require both captains to deposit a positive amount.** Both teams therefore enter the buy-in with pull.
 - **Anyone can launch and anyone can cancel after the accept window.** The creator has no special rights.
 - **The token's metadata is whatever the creator passes**, including empty. There are no tax-exempt addresses and no creator buy.
 - **Captain tax rewards accrue on recognition.** With stake present, each recognized staker payout starts its own 24-hour linear release. The vault settles elapsed rewards before changing stake balances.
@@ -174,8 +174,8 @@ The contracts read the Portal, Guardian and docks through `LaunchVaultAddresses`
 ## Deployment
 
 - The prior verified BSC testnet addresses are in [`deployments/97.json`](../deployments/97.json). The candidate requires a new deployment.
-- `Deploy.s.sol` selects chain 97 or 56 from the RPC. With `--broadcast`, it writes the simulated addresses to `deployments/<chainId>.json`. Confirm them against transaction receipts. Dry runs preserve existing deployment records. BNB Chain deployment is pending.
-- Deployment order: vault factory, launcher implementation, launcher beacon owned by the predicted launcher factory address, launcher factory, then `setLauncherFactory`. [`Deploy.s.sol`](../script/Deploy.s.sol)
+- `Deploy.s.sol` selects chain 97 or 56 from the RPC. The launcher factory constructor also rejects other chain IDs. With `--broadcast`, the script writes the simulated addresses to `deployments/<chainId>.json`. Confirm them against transaction receipts. Dry runs preserve existing deployment records. BNB Chain deployment is pending.
+- Deployment order: vault factory paired to the predicted launcher factory address, launcher implementation, launcher beacon owned by the predicted factory, then the launcher factory. The script verifies both sides of the pairing. [`Deploy.s.sol`](../script/Deploy.s.sol)
 
 ## Where each behaviour is tested
 

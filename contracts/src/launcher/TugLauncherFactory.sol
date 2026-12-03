@@ -8,10 +8,19 @@ import {UpgradeableBeacon} from "solady/utils/UpgradeableBeacon.sol";
 
 import {IPortal, IPortalTypes} from "src/flap/IPortal.sol";
 import {FieldDescriptor, LauncherDataSchema} from "src/flap/IVaultSchemas.sol";
+import {LaunchVaultAddresses} from "src/flap/LaunchVaultAddresses.sol";
 import {LauncherFactoryBase} from "src/flap/LauncherFactoryBase.sol";
 import {IPortalFloor} from "src/interfaces/IPortalFloor.sol";
 import {ITugLauncherFactory} from "src/interfaces/ITugLauncherFactory.sol";
-import {BpsRange, DurationRange, Limits, TugConfig} from "src/interfaces/TugTypes.sol";
+import {
+    BpsRange,
+    DurationRange,
+    Limits,
+    MAX_CAPTAIN_DEPOSIT,
+    MAX_WALLET_CAP,
+    MIN_CAPTAIN_DEPOSIT,
+    TugConfig
+} from "src/interfaces/TugTypes.sol";
 import {TugMath} from "src/libraries/TugMath.sol";
 
 import {TUG_POOL_TOKEN, TUG_TOTAL_SUPPLY, TugLauncher} from "./TugLauncher.sol";
@@ -19,12 +28,15 @@ import {TUG_POOL_TOKEN, TUG_TOTAL_SUPPLY, TugLauncher} from "./TugLauncher.sol";
 contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
     uint8 private constant LAUNCH_KIND = uint8(IPortalTypes.LaunchKind.DIRECT_V2_POOL_TAX);
     uint256 private constant MAX_CAPTAIN_GAME_PAGE_SIZE = 100;
+    address private constant MAINNET_NAME_SCREEN = 0xfFb69d59f62454f3B8322Bc1a9FCE6E171a5264f;
+    address private constant TESTNET_NAME_SCREEN = 0x5CfbE713d070e87F67D1bc84312B7eB8Fe4F2B5E;
 
     address public immutable portal;
     address public immutable pairedVaultFactory;
     address public immutable tokenImplementation;
     address private immutable _guardian;
     address private immutable _triggerService;
+    address private immutable _nameScreen;
     UpgradeableBeacon private immutable _beacon;
 
     mapping(address => bool) public isLauncher;
@@ -43,6 +55,8 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
         address tokenImpl,
         address service
     ) {
+        uint256 chainId = block.chainid;
+        if (chainId != 56 && chainId != 97) revert LaunchVaultAddresses.UnsupportedChain(chainId);
         if (
             hub == address(0) || guardian == address(0) || vaultFactory == address(0) || tokenImpl == address(0)
                 || service == address(0) || beacon.code.length == 0
@@ -55,6 +69,7 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
         pairedVaultFactory = vaultFactory;
         tokenImplementation = tokenImpl;
         _triggerService = service;
+        _nameScreen = chainId == 56 ? MAINNET_NAME_SCREEN : TESTNET_NAME_SCREEN;
     }
 
     function limits() external view returns (Limits memory configLimits) {
@@ -70,6 +85,7 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
         config.captainAllocBps = 200;
         config.captainVestDuration = 30 days;
         config.captainShareBps = 2_000;
+        config.captainMinDeposit = MIN_CAPTAIN_DEPOSIT;
     }
 
     function validateConfig(TugConfig calldata config) external view returns (bool ok, bytes4 reason) {
@@ -192,13 +208,25 @@ contract TugLauncherFactory is LauncherFactoryBase, ITugLauncherFactory {
             return CaptainShareOutOfRange.selector;
         }
 
-        if (config.walletCap == 0) return InvalidWalletCap.selector;
+        if (config.walletCap == 0 || config.walletCap > MAX_WALLET_CAP) return InvalidWalletCap.selector;
+        if (config.captainMinDeposit < MIN_CAPTAIN_DEPOSIT || config.captainMinDeposit > MAX_CAPTAIN_DEPOSIT) {
+            return InvalidCaptainMinDeposit.selector;
+        }
         if (config.captainMinDeposit > config.walletCap) return CaptainDepositExceedsWalletCap.selector;
         if (config.minRaise == 0) return ZeroMinRaise.selector;
         (bool available, uint256 floor) = _creationFloor();
         if (!available) return CreationFloorUnavailable.selector;
         if (config.minRaise < floor) return MinRaiseBelowCreationFloor.selector;
-        return bytes4(0);
+        return _screenTokenName(config.name, config.symbol);
+    }
+
+    function _screenTokenName(string memory name, string memory symbol) private view returns (bytes4) {
+        (bool ok, bytes memory result) =
+            _nameScreen.staticcall(abi.encodeWithSignature("isScamWord(string,string)", name, symbol));
+        if (!ok || result.length != 64) return NameScreeningUnavailable.selector;
+        (uint256 blockedName, uint256 blockedSymbol) = abi.decode(result, (uint256, uint256));
+        if (blockedName > 1 || blockedSymbol > 1) return NameScreeningUnavailable.selector;
+        return blockedName == 1 || blockedSymbol == 1 ? BlockedTokenNameOrSymbol.selector : bytes4(0);
     }
 
     function _creationFloor() private view returns (bool available, uint256 floor) {

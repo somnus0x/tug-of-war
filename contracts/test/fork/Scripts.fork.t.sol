@@ -216,6 +216,7 @@ contract ScriptsForkTest is Test {
         vm.warp(state.acceptDeadline);
         _phase("DemoGame.cancel", DemoGame.cancel.selector);
         assertEq(game.phase(), Phase.CANCELLED);
+        _phase("DemoGame.refund cancelled captain", DemoGame.refund.selector);
         assertEq(participants[4].balance, before);
     }
 

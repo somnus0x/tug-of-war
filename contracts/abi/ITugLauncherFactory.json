@@ -634,6 +634,11 @@
   },
   {
     "type": "error",
+    "name": "BlockedTokenNameOrSymbol",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "CaptainAllocOutOfRange",
     "inputs": []
   },
@@ -664,6 +669,11 @@
   },
   {
     "type": "error",
+    "name": "InvalidCaptainMinDeposit",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "InvalidCaptains",
     "inputs": []
   },
@@ -690,6 +700,11 @@
   {
     "type": "error",
     "name": "MinRaiseBelowCreationFloor",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NameScreeningUnavailable",
     "inputs": []
   },
   {

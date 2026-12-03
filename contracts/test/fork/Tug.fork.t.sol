@@ -9,6 +9,7 @@ import {IFlapTriggerService} from "src/flap/IFlapTriggerService.sol";
 import {LaunchVaultAddresses} from "src/flap/LaunchVaultAddresses.sol";
 import {IPortalFloor} from "src/interfaces/IPortalFloor.sol";
 import {ITugLauncher} from "src/interfaces/ITugLauncher.sol";
+import {ITugLauncherFactory} from "src/interfaces/ITugLauncherFactory.sol";
 import {ITugVault} from "src/interfaces/ITugVault.sol";
 import {Phase, Team, TeamPair, TugConfig, VaultView} from "src/interfaces/TugTypes.sol";
 import {TugLauncher} from "src/launcher/TugLauncher.sol";
@@ -347,23 +348,12 @@ contract TugForkTest is TugBase {
         _claimCaptain(vault, blue, 0.28 ether);
     }
 
-    function test_NewStakePreviewIsZeroForATeamWithZeroFinalShare() public {
+    function test_FactoryRejectsZeroCaptainMinimumBeforeGameCreation() public {
         _setFactories(10_000, true, 10_000, true);
         TugConfig memory config = _config();
         config.captainMinDeposit = 0;
-        TugLauncher game = _create(config);
-        _deposit(game, blue, 0);
-        _deposit(game, red, 0);
-        _contribute(game, bob, Team.RED, config.minRaise);
-        vm.warp(game.deadline());
-        game.launch();
-        assertEq(game.finalBlueShareBps(), 0);
-
-        TugVault vault = TugVault(payable(game.vault()));
-        _claimAndStake(game, vault, bob, Team.RED, 4_000 ether);
-        TeamPair memory rate = vault.getVault().rewardPer1000NewTokensPerBnb;
-        assertEq(rate.blue, 0);
-        assertEq(rate.red, 0.16 ether);
+        vm.expectRevert(ITugLauncherFactory.InvalidCaptainMinDeposit.selector);
+        _create(config);
     }
 
     function test_ZeroValuePingDoesNotRecognizePriorPayoutsAsRevenue() public {
@@ -411,16 +401,10 @@ contract TugForkTest is TugBase {
     }
 
     function test_VaultFactoryPairingAndUpgradeAreRestricted() public {
-        TugVaultFactory fresh = new TugVaultFactory();
-        vm.expectRevert(TugVaultFactory.OnlyDeployer.selector);
-        vm.prank(alice);
-        fresh.setLauncherFactory(address(factory));
-
         vm.expectRevert(DirectLaunchVaultFactoryBase.ZeroAddress.selector);
-        fresh.setLauncherFactory(address(0));
-        fresh.setLauncherFactory(address(factory));
-        vm.expectRevert(TugVaultFactory.LauncherFactoryAlreadySet.selector);
-        fresh.setLauncherFactory(address(factory));
+        new TugVaultFactory(address(0));
+        TugVaultFactory fresh = new TugVaultFactory(address(factory));
+        assertEq(fresh.launcherFactory(), address(factory));
         assertEq(fresh.beacon().owner(), address(fresh));
 
         address replacement = address(new TugVault(address(fresh)));

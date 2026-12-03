@@ -26,6 +26,7 @@ library TugScriptErrors {
         if (reason == ITugLauncher.NotCaptain.selector) return "NotCaptain";
         if (reason == ITugLauncher.CaptainAlreadyIn.selector) return "CaptainAlreadyIn";
         if (reason == ITugLauncher.BelowCaptainMinimum.selector) return "BelowCaptainMinimum";
+        if (reason == ITugLauncher.CaptainDepositCapExceeded.selector) return "CaptainDepositCapExceeded";
         if (reason == ITugLauncher.CaptainsNotIn.selector) return "CaptainsNotIn";
         if (reason == ITugLauncher.AcceptWindowOpen.selector) return "AcceptWindowOpen";
         if (reason == ITugLauncher.AcceptWindowClosed.selector) return "AcceptWindowClosed";
@@ -61,6 +62,9 @@ library TugScriptErrors {
         if (reason == ITugLauncherFactory.CaptainAllocOutOfRange.selector) return "CaptainAllocOutOfRange";
         if (reason == ITugLauncherFactory.CaptainShareOutOfRange.selector) return "CaptainShareOutOfRange";
         if (reason == ITugLauncherFactory.InvalidWalletCap.selector) return "InvalidWalletCap";
+        if (reason == ITugLauncherFactory.InvalidCaptainMinDeposit.selector) return "InvalidCaptainMinDeposit";
+        if (reason == ITugLauncherFactory.BlockedTokenNameOrSymbol.selector) return "BlockedTokenNameOrSymbol";
+        if (reason == ITugLauncherFactory.NameScreeningUnavailable.selector) return "NameScreeningUnavailable";
         if (reason == ITugLauncherFactory.CaptainDepositExceedsWalletCap.selector) {
             return "CaptainDepositExceedsWalletCap";
         }
@@ -75,7 +79,6 @@ library TugScriptErrors {
         if (reason == bytes4(keccak256("InvalidDistribution()"))) return "InvalidDistribution";
         if (reason == bytes4(keccak256("GameIndexOutOfRange()"))) return "GameIndexOutOfRange";
         if (reason == bytes4(keccak256("LaunchLiquidityTooLow()"))) return "LaunchLiquidityTooLow";
-        if (reason == bytes4(keccak256("OnlyDeployer()"))) return "OnlyDeployer";
         if (reason == bytes4(keccak256("InvalidFactorySetup()"))) return "InvalidFactorySetup";
         if (reason == bytes4(keccak256("TransferFromFailed()"))) return "TransferFromFailed";
         if (reason == bytes4(keccak256("ApproveFailed()"))) return "ApproveFailed";
