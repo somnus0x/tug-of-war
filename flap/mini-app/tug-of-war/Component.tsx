@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { concat, decodeErrorResult, decodeEventLog, formatEther, getAddress, isAddress, keccak256, parseEther, bytesToHex, hexToBytes, type Address, type Hex } from "viem";
+import { concat, decodeErrorResult, decodeEventLog, formatEther, getAddress, isAddress, keccak256, parseEther, bytesToHex, hexToBytes, zeroAddress, type Address, type Hex } from "viem";
 import { useFlapSdk, useMiniAppRouter } from "@/src/sdk";
 import { EXTERNAL_ERRORS, FACTORY_ABI, LAUNCHER_ABI, PORTAL_ABI } from "./VaultABI";
 
@@ -19,6 +19,11 @@ const SALT_CHUNK = 2048;
 // The most one game transaction may carry. Mirrors maxValueWei for tug-game in manifest.json.
 const MAX_SEND = 10n ** 19n;
 const CAPTAIN_MIN_FLOOR = 10n ** 16n;
+// Limits of sdk.uploadImage, checked here so a bad file is refused before anything is uploaded.
+const LOGO_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const LOGO_MAX_BYTES = 3 * 1024 * 1024;
+const DESCRIPTION_MAX = 500;
+const LINK = /^https:\/\/[^\s"<>]{1,200}$/;
 const CAPTAIN_MIN_CEIL = 10n ** 17n;
 const MY_GAMES_PAGE = 20n;
 
@@ -739,7 +744,7 @@ function Rules({ t, config, rules, open = false }: { t: Sdk["i18n"]["t"]; config
   const r = rules && c ? { ...rules, bonusAllocBps: rules.bonusAllocBps + rules.captainAllocBps - c.captainAllocBps, captainAllocBps: c.captainAllocBps, captainVestDuration: c.captainVestDuration, captainShareBps: c.captainShareBps } : rules ?? null;
   const lines = [
     r && t("rulesRaise", undefined, { pool: pctOf(r.poolAllocBps) }),
-    t("rulesMeta"),
+    t(c?.meta ? "rulesMetaSet" : "rulesMeta"),
     r && t("rulesSplit", undefined, { pool: pctOf(r.poolAllocBps), base: pctOf(r.baseAllocBps), bonus: pctOf(r.bonusAllocBps), captainAlloc: pctOf(r.captainAllocBps), vest: daysOf(r.captainVestDuration) }),
     c && t("rulesVest", undefined, { unlock: pctOf(c.playerUnlockBps), days: daysOf(c.playerVestDuration) }),
     c && t("rulesRope", undefined, { cap: pctOf(c.maxBonusShareBps), loser: pctOf(10000 - c.maxBonusShareBps) }),
@@ -796,7 +801,11 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
   const { wallet } = sdk;
   const [base, setBase] = useState<Config | null>(null);
   const [form, setForm] = useState({ name: "", symbol: "", captainBlue: "", captainRed: "", minutes: "60", minRaise: "2.15", walletCap: "1", captainMin: "0.1", unlock: "20", vestDays: "7" });
-  const [stage, setStage] = useState<"idle" | "salt" | "check" | "send" | "wait">("idle");
+  const [meta, setMeta] = useState({ description: "", website: "", twitter: "", telegram: "" });
+  const [logo, setLogo] = useState<File | null>(null);
+  const [logoError, setLogoError] = useState<string | null>(null);
+  const [logoKey, setLogoKey] = useState(0);
+  const [stage, setStage] = useState<"idle" | "upload" | "salt" | "check" | "send" | "wait">("idle");
   const [tries, setTries] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [limits, setLimits] = useState<Limits | null>(null);
@@ -804,6 +813,9 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
   const [fee, setFee] = useState<bigint | null>(null);
   const { reasonText, failText } = useReason(t);
   const stop = useRef(false);
+  // Uploads already made in this visit, so a retry does not pin the same file twice.
+  const pinnedLogo = useRef<{ file: File; cid: string } | null>(null);
+  const pinnedMeta = useRef<{ doc: string; cid: string } | null>(null);
 
   useEffect(() => {
     sdk.readContract<Config>({ address: "0xbFc1ccCB2D6a611219D387eC9A67a9DCF10C5431", abi: FACTORY_ABI, functionName: "defaultConfig" }).then(c => {
@@ -851,14 +863,58 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
   const captainMinOk = captainMin !== null && captainMin >= CAPTAIN_MIN_FLOOR && captainMin <= CAPTAIN_MIN_CEIL;
   const creationOpen = limits === null || limits.creationFloorAvailable;
   const floor = limits?.minRaiseFloor ?? null;
-  const ready = !!base && creationOpen && form.name.trim().length > 0 && form.name.length <= 32 && /^[A-Za-z0-9]{1,10}$/.test(form.symbol)
+  const description = meta.description.trim();
+  const links = { website: meta.website.trim(), twitter: meta.twitter.trim(), telegram: meta.telegram.trim() };
+  const linkOk = (v: string) => v === "" || LINK.test(v);
+  const metaOk = description.length <= DESCRIPTION_MAX && linkOk(links.website) && linkOk(links.twitter) && linkOk(links.telegram);
+  const hasMeta = !!logo || description !== "" || links.website !== "" || links.twitter !== "" || links.telegram !== "";
+  const ready = !!base && creationOpen && metaOk && form.name.trim().length > 0 && form.name.length <= 32 && /^[A-Za-z0-9]{1,10}$/.test(form.symbol)
     && isAddress(form.captainBlue) && isAddress(form.captainRed) && !same(form.captainBlue, form.captainRed)
     && minRaise !== null && minRaise > 0n && (floor === null || minRaise >= floor) && walletCap !== null && walletCap > 0n && walletCap <= MAX_SEND
     && captainMinOk && captainMin !== null && captainMin <= walletCap && clockOk && unlockOk && vestOk;
 
+  const setMetaField = (k: keyof typeof meta) => (v: string) => setMeta(f => ({ ...f, [k]: v }));
+  const pickLogo = (file: File | null) => {
+    const problem = !file ? null : !LOGO_TYPES.includes(file.type) ? t("uploadBadImage") : file.size > LOGO_MAX_BYTES ? t("uploadTooLarge") : null;
+    setLogo(problem ? null : file);
+    setLogoError(problem);
+    if (problem) setLogoKey(k => k + 1);
+  };
+  // Flap's token metadata document: the logo by its own CID, empty strings for unused fields.
+  // Returns "" when the creator entered nothing, which launches the coin with a name and symbol only.
+  const uploadMeta = async (): Promise<string> => {
+    if (!hasMeta) return "";
+    let image = "";
+    if (logo) {
+      if (pinnedLogo.current?.file !== logo) pinnedLogo.current = { file: logo, cid: (await sdk.uploadImage(logo)).cid };
+      image = pinnedLogo.current.cid;
+    }
+    const doc = JSON.stringify({
+      name: "", symbol: "", description, image, website: links.website, twitter: links.twitter, telegram: links.telegram,
+      github: "", youtube: "", debox: "", buy: "", sell: "", creator: zeroAddress,
+    });
+    if (pinnedMeta.current?.doc !== doc) pinnedMeta.current = { doc, cid: (await sdk.uploadText(doc)).cid };
+    return pinnedMeta.current.cid;
+  };
+  const uploadProblem = (e: unknown) => {
+    const code = typeof e === "object" && e !== null && "code" in e ? String((e as { code: unknown }).code) : "";
+    return t(code === "UPLOAD_TOO_LARGE" ? "uploadTooLarge" : code === "UPLOAD_UNSUPPORTED_TYPE" || code === "UPLOAD_INVALID_IMAGE" ? "uploadBadImage"
+      : code === "UPLOAD_RATE_LIMITED" ? "uploadRateLimited" : code === "UPLOAD_NOT_CONFIGURED" ? "uploadUnavailable" : "uploadFailed");
+  };
+
   const create = async () => {
     if (!base || !ready || stage !== "idle") return;
     setError(null); setTries(0); stop.current = false;
+    let metaCid = "";
+    // Upload before the salt search, so a failed upload costs no search and no transaction.
+    try {
+      setStage("upload");
+      metaCid = await uploadMeta();
+    } catch (e) {
+      setStage("idle");
+      setError(uploadProblem(e));
+      return;
+    }
     try {
       setStage("salt");
       const [implementation, portal] = await Promise.all([
@@ -873,7 +929,7 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
 
       setStage("check");
       const config: Config = {
-        ...base, name: form.name.trim(), symbol: form.symbol.trim().toUpperCase(), meta: "", salt: found.salt,
+        ...base, name: form.name.trim(), symbol: form.symbol.trim().toUpperCase(), meta: metaCid, salt: found.salt,
         duration: minutes! * 60n, minRaise: minRaise!, walletCap: walletCap!, captainMinDeposit: captainMin!,
         captainBlue: getAddress(form.captainBlue), captainRed: getAddress(form.captainRed),
         playerUnlockBps: unlockBps!, playerVestDuration: vestSeconds!,
@@ -908,9 +964,11 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
     }
   };
 
-  const stageText = stage === "salt" ? t("stageSalt", undefined, { n: tries.toLocaleString() }) : stage === "check" ? t("stageCheck") : stage === "send" ? t("stageSend") : stage === "wait" ? t("pending") : null;
+  const stageText = stage === "upload" ? (hasMeta ? t("stageUpload") : null) : stage === "salt" ? t("stageSalt", undefined, { n: tries.toLocaleString() }) : stage === "check" ? t("stageCheck") : stage === "send" ? t("stageSend") : stage === "wait" ? t("pending") : null;
   const preview: Config | null = base && {
     ...base,
+    // Only whether metadata exists matters to the rules text; the real CID is set at creation.
+    meta: hasMeta ? "pending" : "",
     playerUnlockBps: unlockBps ?? base.playerUnlockBps,
     playerVestDuration: vestSeconds ?? base.playerVestDuration,
   };
@@ -933,6 +991,33 @@ function Create({ sdk, go }: { sdk: Sdk; go: (p: string) => void }) {
           hint={limits ? t("unlockRange", undefined, { min: pctOf(limits.playerUnlockBps.min), max: pctOf(limits.playerUnlockBps.max) }) : undefined} />
         <Field label={t("vestField")} value={form.vestDays} onChange={set("vestDays")}
           hint={limits ? t("vestRange", undefined, { min: daysOf(limits.playerVestDuration.min), max: daysOf(limits.playerVestDuration.max) }) : undefined} />
+      </div>
+      <div style={{ display: "grid", gap: 10, borderTop: `3px solid ${C.line}`, paddingTop: 14 }}>
+        <strong style={{ fontSize: 15 }}>{t("metaTitle")}</strong>
+        <span style={{ color: C.soft, fontSize: 13 }}>{t("metaIntro")}</span>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))", gap: 14, alignItems: "start" }}>
+          <div style={{ display: "grid", gap: 6, minWidth: 0, justifyItems: "start" }}>
+            <label style={{ display: "grid", gap: 6, minWidth: 0, width: "100%" }}>
+            <span style={{ color: C.soft, fontSize: 13, textTransform: "uppercase", letterSpacing: 1 }}>{t("logoField")}</span>
+            <input key={logoKey} type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled={stage !== "idle"}
+              onChange={e => pickLogo(e.currentTarget.files?.[0] ?? null)}
+              style={{ background: C.ground, color: C.cream, border: `3px solid ${C.line}`, padding: "10px 12px", fontFamily: font, fontSize: 14, minHeight: 44, width: "100%", boxSizing: "border-box" }} />
+            <span role={logoError ? "alert" : undefined} style={{ color: logoError ? C.red : C.soft, fontSize: 12, overflowWrap: "anywhere" }}>
+              {logoError ?? (logo ? t("logoPicked", undefined, { name: logo.name, size: String(Math.max(1, Math.round(logo.size / 1024))) }) : t("logoHint"))}
+            </span>
+            </label>
+            {logo && <Btn tone="ghost" disabled={stage !== "idle"} onClick={() => { setLogo(null); setLogoError(null); setLogoKey(k => k + 1); }}>{t("logoRemove")}</Btn>}
+          </div>
+          <label style={{ display: "grid", gap: 6, minWidth: 0 }}>
+            <span style={{ color: C.soft, fontSize: 13, textTransform: "uppercase", letterSpacing: 1 }}>{t("descriptionField")}</span>
+            <textarea value={meta.description} rows={4} disabled={stage !== "idle"} onChange={e => setMetaField("description")(e.target.value)}
+              style={{ background: C.ground, color: C.cream, border: `3px solid ${C.line}`, padding: "10px 12px", fontFamily: font, fontSize: 16, minHeight: 44, width: "100%", boxSizing: "border-box", resize: "vertical" }} />
+            <span style={{ color: description.length > DESCRIPTION_MAX ? C.red : C.soft, fontSize: 12 }}>{t("descriptionCount", undefined, { n: String(description.length), max: String(DESCRIPTION_MAX) })}</span>
+          </label>
+          <Field label={t("websiteField")} value={meta.website} onChange={setMetaField("website")} placeholder="https://" hint={linkOk(links.website) ? undefined : t("linkInvalid")} />
+          <Field label={t("twitterField")} value={meta.twitter} onChange={setMetaField("twitter")} placeholder="https://" hint={linkOk(links.twitter) ? undefined : t("linkInvalid")} />
+          <Field label={t("telegramField")} value={meta.telegram} onChange={setMetaField("telegram")} placeholder="https://" hint={linkOk(links.telegram) ? undefined : t("linkInvalid")} />
+        </div>
       </div>
       {!creationOpen && <span role="alert" style={{ color: C.red, fontSize: 13 }}>{t("creationUnavailable")}</span>}
       {!wallet.isConnected ? <Btn onClick={() => wallet.connect()}>{t("connect")}</Btn>
