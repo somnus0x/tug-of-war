@@ -357,6 +357,10 @@ export const LAUNCHER_ABI = [
        {
         "type": "uint64",
         "name": "playerVestDuration"
+       },
+       {
+        "type": "address",
+        "name": "quoteToken"
        }
       ]
      },
@@ -640,6 +644,10 @@ export const LAUNCHER_ABI = [
      {
       "type": "uint64",
       "name": "playerVestDuration"
+     },
+     {
+      "type": "uint16",
+      "name": "royaltyBps"
      }
     ]
    }
@@ -844,6 +852,11 @@ export const LAUNCHER_ABI = [
  },
  {
   "type": "error",
+  "name": "InvalidTriggerPayment",
+  "inputs": []
+ },
+ {
+  "type": "error",
   "name": "LaunchGraceExpired",
   "inputs": []
  },
@@ -910,6 +923,11 @@ export const LAUNCHER_ABI = [
  {
   "type": "error",
   "name": "WalletCapExceeded",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "WrongQuoteAsset",
   "inputs": []
  },
  {
@@ -999,6 +1017,10 @@ export const FACTORY_ABI = [
      {
       "type": "uint64",
       "name": "playerVestDuration"
+     },
+     {
+      "type": "address",
+      "name": "quoteToken"
      }
     ]
    }
@@ -1084,6 +1106,10 @@ export const FACTORY_ABI = [
      {
       "type": "uint64",
       "name": "playerVestDuration"
+     },
+     {
+      "type": "address",
+      "name": "quoteToken"
      }
     ]
    }
@@ -1348,6 +1374,49 @@ export const FACTORY_ABI = [
  },
  {
   "type": "function",
+  "name": "quoteLimits",
+  "inputs": [
+   {
+    "type": "address",
+    "name": "quoteToken"
+   }
+  ],
+  "outputs": [
+   {
+    "type": "tuple",
+    "name": "",
+    "components": [
+     {
+      "type": "uint256",
+      "name": "minRaiseFloor"
+     },
+     {
+      "type": "uint256",
+      "name": "captainMinDeposit"
+     },
+     {
+      "type": "uint256",
+      "name": "captainDepositCap"
+     },
+     {
+      "type": "uint256",
+      "name": "walletCap"
+     },
+     {
+      "type": "uint256",
+      "name": "unit"
+     },
+     {
+      "type": "bool",
+      "name": "available"
+     }
+    ]
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
   "name": "tokenImplementation",
   "inputs": [],
   "outputs": [
@@ -1437,6 +1506,10 @@ export const FACTORY_ABI = [
      {
       "type": "uint64",
       "name": "playerVestDuration"
+     },
+     {
+      "type": "address",
+      "name": "quoteToken"
      }
     ]
    }
