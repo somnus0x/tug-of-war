@@ -42,11 +42,11 @@ type DetailProps = {
 // ---------- constants ----------
 
 const CHAIN_ID = 97;
-const FACTORY = "0xbfc1cccb2d6a611219d387ec9a67a9dcf10c5431";
-const VAULT_FACTORY = "0xe01A0596892b0b173dc92f3823D48132D1E8B665";
+const FACTORY = "0x646498b7267f0007b58d4a4dcfcc517719415d8c";
+const VAULT_FACTORY = "0x91F21dD38129e91e994Bc0C5A2D45Fa8CBeaadc1";
+const NATIVE_QUOTE = "0x0000000000000000000000000000000000000000";
 const APP_SLUG = "tug-of-war";
 const WEI = 10n ** 18n;
-const MIN_RAISE_FLOOR = 2142857142857142858n;
 const MIN_DURATION = 60;
 const MAX_DURATION = 604800;
 const DAY = 86400;
@@ -79,6 +79,7 @@ const configParameters: readonly AbiParameter[] = [
     { name: "captainShareBps", type: "uint16" },
     { name: "playerUnlockBps", type: "uint16" },
     { name: "playerVestDuration", type: "uint64" },
+    { name: "quoteToken", type: "address" },
   ] },
 ];
 
@@ -273,7 +274,7 @@ function Rules({ m, vesting, open = false }: { m: Messages; vesting: string; ope
 
 // ---------- create ----------
 
-const blankForm = { name: "", symbol: "", captainBlue: "", captainRed: "", minutes: "60", minRaise: "2.15", walletCap: "1", captainMin: "0.1", unlockPct: "20", vestDays: "7" };
+const blankForm = { name: "", symbol: "", captainBlue: "", captainRed: "", minutes: "60", minRaise: "3", walletCap: "1", captainMin: "0.1", unlockPct: "20", vestDays: "7" };
 type Form = typeof blankForm;
 
 const unlockOf = (text: string) => (/^(0|[1-9][0-9]?)$/.test(text) && Number(text) <= MAX_UNLOCK_PCT ? Number(text) : null);
@@ -290,7 +291,7 @@ function reviewForm(form: Form) {
   if (!name || name.length > 32 || !/^[A-Z0-9]{1,10}$/.test(symbol)) return null;
   if (!addressPattern.test(blue) || !addressPattern.test(red) || same(blue, red)) return null;
   if (minutes === null || minutes * 60 < MIN_DURATION || minutes * 60 > MAX_DURATION) return null;
-  if (minRaise === null || minRaise < MIN_RAISE_FLOOR || walletCap === null || !walletCapOk(walletCap) || captainMin === null || !captainMinOk(captainMin)) return null;
+  if (minRaise === null || minRaise === 0n || walletCap === null || !walletCapOk(walletCap) || captainMin === null || !captainMinOk(captainMin)) return null;
   if (captainMin > walletCap) return null;
   if (unlock === null || vestDays === null) return null;
   return {
@@ -321,7 +322,7 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
 
   const minRaise = parseBnb(form.minRaise);
   const minutes = /^[1-9][0-9]{0,4}$/.test(form.minutes) ? Number(form.minutes) : null;
-  const raiseLow = form.minRaise !== "" && (minRaise === null || minRaise < MIN_RAISE_FLOOR);
+  const raiseLow = form.minRaise !== "" && (minRaise === null || minRaise === 0n);
   const clockBad = form.minutes !== "" && (minutes === null || minutes * 60 > MAX_DURATION);
   const captainsSame = form.captainBlue !== "" && same(form.captainBlue.trim(), form.captainRed.trim());
   const capWallet = parseBnb(form.walletCap), capCaptain = parseBnb(form.captainMin);
@@ -377,7 +378,7 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
         captainBlue: v.captainBlue, captainRed: v.captainRed, vaultFactory: VAULT_FACTORY,
         maxBonusShareBps: DEFAULTS.maxBonusShareBps, captainMinDeposit: v.captainMin, acceptWindow: DEFAULTS.acceptWindow,
         captainAllocBps: DEFAULTS.captainAllocBps, captainVestDuration: DEFAULTS.captainVestDuration, captainShareBps: DEFAULTS.captainShareBps,
-        playerUnlockBps: Number(v.unlockBps), playerVestDuration: v.vestDuration,
+        playerUnlockBps: Number(v.unlockBps), playerVestDuration: v.vestDuration, quoteToken: NATIVE_QUOTE,
       }]);
       if (!configuration) { setError(m.prepareError); return; }
       setPrepared({ configuration, account, valueWei: fee });

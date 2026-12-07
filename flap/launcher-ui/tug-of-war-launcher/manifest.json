@@ -4,7 +4,7 @@
   "artifactId": "tug-of-war-launcher",
   "name": "Tug of War",
   "chainId": 97,
-  "factoryAddress": "0xbfc1cccb2d6a611219d387ec9a67a9dcf10c5431",
+  "factoryAddress": "0x646498b7267f0007b58d4a4dcfcc517719415d8c",
   "configContract": "launcher-config-preview/v1",
   "surfaces": [
     "launcher-config",

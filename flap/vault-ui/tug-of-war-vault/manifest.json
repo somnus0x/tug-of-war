@@ -5,7 +5,7 @@
     "bindings": [
       {
         "chainId": 97,
-        "factoryAddress": "0xe01A0596892b0b173dc92f3823D48132D1E8B665",
+        "factoryAddress": "0x91F21dD38129e91e994Bc0C5A2D45Fa8CBeaadc1",
         "tokenAddresses": [
           "0xba80c68B1DF53119582F189a5f2fEFA713fD7777"
         ]

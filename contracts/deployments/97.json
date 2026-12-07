@@ -1,11 +1,12 @@
 {
-  "blockNumber": 144976603,
+  "blockNumber": 146897770,
   "chainId": 97,
   "deployer": "0x44F8B150BBa3f91e47A354ad1E7Fd21453a50fc6",
-  "launcherBeacon": "0x88FdC86DAD7B9b2867CD3c26A018D023eC2C47A0",
-  "launcherFactory": "0xbFc1ccCB2D6a611219D387eC9A67a9DCF10C5431",
-  "launcherImplementation": "0x591f3F0Bd1f7Ab5682833106099240A6D5975F5e",
-  "vaultBeacon": "0x3207df035f0cF9c991d965bcb9403c211741C863",
-  "vaultFactory": "0xe01A0596892b0b173dc92f3823D48132D1E8B665",
-  "vaultImplementation": "0x3Dd95a288111Bce263f8CC583611944668843041"
+  "launcherBeacon": "0x4F1b7A8c2d9506C0B896F17096452108BEe0a93C",
+  "launcherFactory": "0x646498B7267F0007b58D4a4dCfCc517719415D8c",
+  "launcherImplementation": "0x0576B014C1b51805D2Df26625171883c7Fa9005a",
+  "royaltyReceiver": "0xbFc1ccCB2D6a611219D387eC9A67a9DCF10C5431",
+  "vaultBeacon": "0xc03C32DdD049F71360b154DB9F1f40fFcE0997dD",
+  "vaultFactory": "0x91F21dD38129e91e994Bc0C5A2D45Fa8CBeaadc1",
+  "vaultImplementation": "0xFa6C39c6f85Aedd85cEC9C1e90A9456F9C54A8f5"
 }

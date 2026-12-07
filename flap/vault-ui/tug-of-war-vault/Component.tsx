@@ -7,12 +7,12 @@ import { AddressLink, Alert, StatusBadge } from "@/src/ui";
 import { vaultAbi } from "./VaultABI";
 
 type Pair = { blue: bigint; red: bigint };
-type VaultView = { teamStaked: Pair; rewardPer1000NewTokensPerBnb: Pair; captainAccrued: Pair; captainClaimed: Pair; undistributed: bigint };
+type VaultView = { teamStaked: Pair; rewardPer1000NewTokensPerQuote: Pair; captainAccrued: Pair; captainClaimed: Pair; undistributed: bigint };
 type StakerView = { team: number; staked: bigint; pendingRewards: bigint; tokenBalance: bigint; allowance: bigint };
 type CaptainView = { team: number; accrued: bigint; claimed: bigint; claimable: bigint };
 type Maybe = bigint | null;
 type TeamExtras = { playerBlue: Maybe; playerRed: Maybe; carryBlue: Maybe; carryRed: Maybe };
-type TaxTerms = { buy: string; sell: string; vault: string; deflation: string; days: string };
+type TaxTerms = { buy: string; sell: string; vault: string; deflation: string; royalty: string; days: string };
 type Mode = "stake" | "unstake";
 type Busy = null | "approve" | "stake" | "unstake" | "claim" | "captain" | "sync";
 
@@ -36,10 +36,10 @@ const bpsFrom = (text: string, pattern: RegExp) => {
 };
 const taxFrom = (text: string): TaxTerms | null => {
   const tax = /Buy and sell tax are (\d+) and (\d+) bps/.exec(text);
-  const split = /vault receives (\d+)% of trading tax and deflation receives (\d+)%/.exec(text);
+  const split = /(\d+)% goes to game rewards, (\d+)% to deflation and (\d+)% to the project royalty/.exec(text);
   const days = /Trading tax applies for (\d+) days after launch/.exec(text);
   if (!tax || !split || !days) return null;
-  return { buy: String(Number(tax[1]) / 100), sell: String(Number(tax[2]) / 100), vault: split[1], deflation: split[2], days: days[1] };
+  return { buy: String(Number(tax[1]) / 100), sell: String(Number(tax[2]) / 100), vault: split[1], deflation: split[2], royalty: split[3], days: days[1] };
 };
 const soft = <T,>(promise: Promise<T>) => promise.then(value => value, () => null);
 const NO_EXTRAS: TeamExtras = { playerBlue: null, playerRed: null, carryBlue: null, carryRed: null };
@@ -134,6 +134,7 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
   const [vault, setVault] = useState<VaultView | null>(null);
   const [rope, setRope] = useState<{ blueBps: number | null; captainBps: number | null }>({ blueBps: null, captainBps: null });
   const [taxTerms, setTaxTerms] = useState<TaxTerms | null>(null);
+  const [quote, setQuote] = useState<`0x${string}` | null | undefined>(undefined);
   const [extras, setExtras] = useState<TeamExtras>(NO_EXTRAS);
   const [playerStake, setPlayerStake] = useState<Maybe>(null);
   const [staker, setStaker] = useState<StakerView | null>(null);
@@ -162,13 +163,15 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
       setVault(view);
       setRope({ blueBps: bpsFrom(text, /Blue's fixed rope share is (\d+) bps/), captainBps: bpsFrom(text, /captains receive (\d+) bps/) });
       setTaxTerms(taxFrom(text));
-      const [playerBlue, playerRed, carryBlue, carryRed] = await Promise.all([
+      const [quoteToken, playerBlue, playerRed, carryBlue, carryRed] = await Promise.all([
+        soft(sdk.readContract<`0x${string}`>({ contract: "vault", address: context.vaultAddress, abi: vaultAbi, functionName: "quoteToken" })),
         soft(sdk.readContract<bigint>({ contract: "vault", address: context.vaultAddress, abi: vaultAbi, functionName: "playerTeamStake", args: [BLUE] })),
         soft(sdk.readContract<bigint>({ contract: "vault", address: context.vaultAddress, abi: vaultAbi, functionName: "playerTeamStake", args: [RED] })),
         soft(sdk.readContract<bigint>({ contract: "vault", address: context.vaultAddress, abi: vaultAbi, functionName: "teamCarry", args: [BLUE] })),
         soft(sdk.readContract<bigint>({ contract: "vault", address: context.vaultAddress, abi: vaultAbi, functionName: "teamCarry", args: [RED] })),
       ]);
       if (rev !== revision.current) return;
+      setQuote(quoteToken);
       setExtras({ playerBlue, playerRed, carryBlue, carryRed });
       if (user && !wallet.isWrongNetwork) {
         const [s, c, p] = await Promise.all([
@@ -245,9 +248,12 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
   const totalStaked = (sideBlue ?? 0n) + (sideRed ?? 0n);
   const stakeBlueBps = sideBlue !== null && totalStaked > 0n ? Number((sideBlue * 10000n) / totalStaked) : 5000;
   const teams = [
-    { id: BLUE, color: C.blue, open: vault?.teamStaked.blue, player: extras.playerBlue, carry: extras.carryBlue, rate: vault?.rewardPer1000NewTokensPerBnb.blue, rateLabel: t("labels.perBnbBlue", undefined, { symbol }) },
-    { id: RED, color: C.red, open: vault?.teamStaked.red, player: extras.playerRed, carry: extras.carryRed, rate: vault?.rewardPer1000NewTokensPerBnb.red, rateLabel: t("labels.perBnbRed", undefined, { symbol }) },
+    { id: BLUE, color: C.blue, open: vault?.teamStaked.blue, player: extras.playerBlue, carry: extras.carryBlue, rate: vault?.rewardPer1000NewTokensPerQuote.blue, rateLabel: t("labels.perBnbBlue", undefined, { symbol }) },
+    { id: RED, color: C.red, open: vault?.teamStaked.red, player: extras.playerRed, carry: extras.carryRed, rate: vault?.rewardPer1000NewTokensPerQuote.red, rateLabel: t("labels.perBnbRed", undefined, { symbol }) },
   ];
+  const nativeQuote = typeof quote === "string" && /^0x0{40}$/i.test(quote);
+  const foreignQuote = typeof quote === "string" && !nativeQuote;
+  const money = (value: bigint | null | undefined, digits: number) => (foreignQuote ? "—" : `${amt(value, digits)} ${nativeQuote ? "BNB" : t("labels.quote")}`);
   const captainsPaid = vault ? vault.captainClaimed.blue + vault.captainClaimed.red : null;
   const teamName = (id: number) => (id === BLUE ? t("team.blue") : id === RED ? t("team.red") : t("team.none"));
   const teamColor = (id: number) => (id === BLUE ? C.blue : id === RED ? C.red : C.soft);
@@ -261,6 +267,7 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
         </div>
         {riskLevel === null ? <Alert tone="danger">{t("notices.riskMissing")}</Alert>
           : riskLevel === 0 || riskLevel >= 4 ? <Alert tone="warning">{t("notices.review")}</Alert> : null}
+        {foreignQuote ? <Alert tone="warning">{t("notices.quote")}</Alert> : null}
         <p style={{ margin: 0, color: C.soft, fontSize: 14, lineHeight: 1.6 }}>
           {rope.blueBps !== null
             ? t("intro", undefined, { symbol, blue: (rope.blueBps / 100).toFixed(1), red: ((10000 - rope.blueBps) / 100).toFixed(1) })
@@ -290,12 +297,12 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
               <strong style={{ color: side.color }}>{teamName(side.id)}</strong>
               <Stat label={t("labels.staked")} value={`${amt(side.open, 0)} ${symbol}`} />
               <Stat label={t("labels.autoStake")} value={`${amt(side.player, 0)} ${symbol}`} />
-              <Stat label={t("labels.carry")} value={`${amt(side.carry, 5)} BNB`} />
-              <Stat label={side.rateLabel} value={`${amt(side.rate, 5)} BNB`} color={side.color} />
+              <Stat label={t(nativeQuote ? "labels.carry" : "labels.carryQuote")} value={money(side.carry, 5)} />
+              <Stat label={side.rateLabel} value={money(side.rate, 5)} color={side.color} />
             </div>
           ))}
         </div>
-        <Stat label={t("labels.captainsPaid")} value={`${amt(captainsPaid, 5)} BNB`} />
+        <Stat label={t("labels.captainsPaid")} value={money(captainsPaid, 5)} />
         <span style={{ fontSize: 12, color: C.soft, lineHeight: 1.5 }}>{t("hints.perBnb", undefined, { symbol, captains: rope.captainBps !== null ? (rope.captainBps / 100).toFixed(0) : "—" })}</span>
         {loadError ? <p role="alert" style={{ margin: 0, color: C.red, fontSize: 13 }}>{loadError}</p> : null}
       </section>
@@ -308,7 +315,7 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
             <Stat label={t("labels.staked")} value={`${amt(staker.staked)} ${symbol}`} />
             {playerStake !== null ? <Stat label={t("labels.autoStake")} value={`${amt(playerStake)} ${symbol}`} /> : null}
             <Stat label={t("labels.wallet")} value={`${amt(staker.tokenBalance)} ${symbol}`} />
-            <Stat label={t("labels.rewards")} value={`${amt(staker.pendingRewards, 6)} BNB`} color={C.lime} />
+            <Stat label={t("labels.rewards")} value={money(staker.pendingRewards, 6)} color={C.lime} />
           </div>
         ) : null}
         {staker ? <span style={{ fontSize: 12, color: C.soft, lineHeight: 1.5 }}>{t("hints.rewards")}</span> : null}
@@ -320,7 +327,7 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
         {!blocked && staker ? (
           <>
             <Btn wide disabled={busy !== null || staker.pendingRewards === 0n} onClick={() => void claim()}>
-              {busy === "claim" ? t("actions.confirming") : t("actions.claim", undefined, { v: amt(staker.pendingRewards, 6) })}
+              {busy === "claim" ? t("actions.confirming") : nativeQuote ? t("actions.claim", undefined, { v: amt(staker.pendingRewards, 6) }) : t("actions.claimQuote")}
             </Btn>
             <Btn wide tone="ghost" disabled={busy !== null} onClick={() => void sync()}>{busy === "sync" ? t("actions.confirming") : t("actions.sync")}</Btn>
             <span style={{ fontSize: 12, color: C.soft, lineHeight: 1.5 }}>{t("hints.sync")}</span>
@@ -370,15 +377,15 @@ export default function TugOfWarVault(_props: VaultComponentProps) {
 
       {captain && captain.team !== 0 && !blocked ? (
         <section style={{ ...box, display: "grid", gap: 12, borderColor: teamColor(captain.team) }}>
-          <strong>{t("sections.captain", undefined, { team: teamName(captain.team) })}</strong>
+          <strong>{t(nativeQuote ? "sections.captain" : "sections.captainQuote", undefined, { team: teamName(captain.team) })}</strong>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 150px), 1fr))", gap: 14 }}>
-            <Stat label={t("labels.captainEarned")} value={`${amt(captain.accrued, 6)} BNB`} />
-            <Stat label={t("labels.captainClaimed")} value={`${amt(captain.claimed, 6)} BNB`} />
-            <Stat label={t("labels.captainClaimable")} value={`${amt(captain.claimable, 6)} BNB`} color={C.lime} />
+            <Stat label={t("labels.captainEarned")} value={money(captain.accrued, 6)} />
+            <Stat label={t("labels.captainClaimed")} value={money(captain.claimed, 6)} />
+            <Stat label={t("labels.captainClaimable")} value={money(captain.claimable, 6)} color={C.lime} />
           </div>
           <span style={{ fontSize: 12, color: C.soft, lineHeight: 1.5 }}>{t("hints.captain")}</span>
           <Btn wide disabled={busy !== null || captain.claimable === 0n} onClick={() => void claimCaptain()}>
-            {busy === "captain" ? t("actions.confirming") : t("actions.claimCaptain")}
+            {busy === "captain" ? t("actions.confirming") : t(nativeQuote ? "actions.claimCaptain" : "actions.claimCaptainQuote")}
           </Btn>
         </section>
       ) : null}
